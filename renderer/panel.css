@@ -1,0 +1,552 @@
+/* 液态玻璃面板 + iOS App Store 风格悬浮液态放大镜（Liquid Glass Loupe）
+ * 材质：Windows 11 Acrylic 原生实时模糊 + 中性高光边缘 + 悬浮凸镜液滴
+ * 依据：liquid-glass.md / color.md › Liquid Glass color / accessibility.md / motion.md
+ */
+:root {
+  color-scheme: dark;
+  --fg: #ffffff;
+  --fg-dim: rgba(255, 255, 255, 0.80);
+  --hair: rgba(255, 255, 255, 0.20);
+  --tint-top: rgba(255, 255, 255, 0.14);
+  --tint-mid: rgba(255, 255, 255, 0.03);
+  --tint-bot: rgba(255, 255, 255, 0.09);
+  --scrim-top: rgba(18, 22, 30, 0.42);
+  --scrim-bot: rgba(18, 22, 30, 0.34);
+  --fallback-bg: rgba(20, 24, 32, 0.58);
+  --shell-shadow: 0 12px 28px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.24), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  --tile-hover: rgba(255, 255, 255, 0.16);
+  --tile-border: rgba(255, 255, 255, 0.26);
+  --highlight: rgba(255, 255, 255, 0.52);
+  --name-shadow: 0 1px 2px rgba(0, 0, 0, 0.50);
+  --edge-hi: rgba(255, 255, 255, 0.82);
+  --edge-lo: rgba(255, 255, 255, 0.06);
+  --focus-in: rgba(0, 0, 0, 0.60);
+  --focus-out: #ffffff;
+  --accent: #38bdf8;
+  --fresh-ring: rgba(16, 20, 26, 0.85);
+  /* 放大镜液滴光学参数（暗色背景：中心清澈透亮，高光收束在曲面边缘） */
+  --loupe-fill-top: rgba(255, 255, 255, 0.11);
+  --loupe-fill-mid: rgba(255, 255, 255, 0.00);
+  --loupe-fill-bot: rgba(255, 255, 255, 0.07);
+  --loupe-rim-hi: rgba(255, 255, 255, 0.96);
+  --loupe-rim-mid: rgba(255, 255, 255, 0.14);
+  --loupe-rim-bot: rgba(255, 255, 255, 0.68);
+  --loupe-shadow: 0 10px 24px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.20), inset 0 1.5px 1px rgba(255, 255, 255, 0.88), inset 0 -1.5px 2px rgba(255, 255, 255, 0.34);
+}
+
+/* 面板背后是亮内容：玻璃变通透微白、文字转深 */
+body.on-light {
+  color-scheme: light;
+  --fg: #0b0f14;
+  --fg-dim: rgba(11, 15, 20, 0.76);
+  --hair: rgba(11, 15, 20, 0.16);
+  --tint-top: rgba(255, 255, 255, 0.56);
+  --tint-mid: rgba(255, 255, 255, 0.34);
+  --tint-bot: rgba(255, 255, 255, 0.48);
+  --scrim-top: rgba(255, 255, 255, 0.34);
+  --scrim-bot: rgba(255, 255, 255, 0.24);
+  --fallback-bg: rgba(244, 247, 252, 0.58);
+  --shell-shadow: 0 12px 26px rgba(11, 15, 20, 0.22), 0 2px 8px rgba(11, 15, 20, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.65);
+  --tile-hover: rgba(11, 15, 20, 0.08);
+  --tile-border: rgba(11, 15, 20, 0.12);
+  --highlight: rgba(255, 255, 255, 0.92);
+  --name-shadow: 0 1px 1px rgba(255, 255, 255, 0.55);
+  --edge-hi: rgba(255, 255, 255, 0.96);
+  --edge-lo: rgba(11, 15, 20, 0.08);
+  --focus-in: rgba(255, 255, 255, 0.92);
+  --focus-out: #0b0f14;
+  --accent: #0284c7;
+  --fresh-ring: rgba(255, 255, 255, 0.95);
+  /* 放大镜液滴光学参数（亮色背景：中心纯透不发白，靠清晰投影和镜面边勾出液滴感） */
+  --loupe-fill-top: rgba(255, 255, 255, 0.22);
+  --loupe-fill-mid: rgba(255, 255, 255, 0.02);
+  --loupe-fill-bot: rgba(255, 255, 255, 0.16);
+  --loupe-rim-hi: rgba(255, 255, 255, 1);
+  --loupe-rim-mid: rgba(11, 15, 20, 0.12);
+  --loupe-rim-bot: rgba(255, 255, 255, 0.92);
+  --loupe-shadow: 0 10px 22px rgba(11, 15, 20, 0.20), 0 1px 4px rgba(11, 15, 20, 0.12), inset 0 1.5px 1.5px rgba(255, 255, 255, 0.98), inset 0 -1.5px 2px rgba(11, 15, 20, 0.10);
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  color: var(--fg);
+}
+body {
+  padding: 18px; /* 对应 main.js WIN_PAD=18，给椭圆胶囊的外阴影留出完全透明空间 */
+}
+
+.shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border-radius: 40px;
+  overflow: hidden;
+  background: var(--fallback-bg);
+  box-shadow: var(--shell-shadow);
+  opacity: 0;
+  transform: translateY(5px) scale(0.99);
+  transition: opacity 0.16s ease, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.shell.has-backdrop {
+  background: transparent;
+}
+.shell.in { opacity: 1; transform: none; }
+
+/* 真实抓取的后景模糊层（外扩 24px 防止 blur 边缘发暗，由 .shell 的 44px 圆角无锯齿裁切） */
+.backdrop-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.backdrop-img {
+  position: absolute;
+  inset: -24px;
+  width: calc(100% + 48px);
+  height: calc(100% + 48px);
+  object-fit: cover;
+  filter: blur(22px) saturate(1.75) brightness(1.02);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.shell.has-backdrop .backdrop-img {
+  opacity: 1;
+}
+/* 玻璃染色与文字保护衬底层 */
+.glass-tint {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    linear-gradient(170deg, var(--tint-top) 0%, var(--tint-mid) 44%, var(--tint-bot) 100%),
+    linear-gradient(180deg, var(--scrim-top), var(--scrim-bot));
+}
+
+/* 顶部镜面高光带 */
+.sheen {
+  position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background:
+    radial-gradient(110% 55% at 50% -20%, rgba(255, 255, 255, 0.24), transparent 58%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.10), transparent 24%);
+}
+/* 中性玻璃边缘高光（贴合 44px 椭圆胶囊曲线，置于顶层保持轮廓清晰锐利） */
+.rim {
+  position: absolute; inset: 0; pointer-events: none; border-radius: inherit; padding: 1.5px; z-index: 12;
+  background: linear-gradient(115deg,
+    var(--edge-hi) 0%, var(--edge-lo) 26%, var(--edge-lo) 64%, var(--edge-hi) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.48), inset 0 -1px 1px rgba(255, 255, 255, 0.18);
+}
+/* 跟随光标的柔和环境光斑 */
+.glow {
+  position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  opacity: 0; transition: opacity 0.26s ease;
+  background: radial-gradient(200px circle at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03) 45%, transparent 70%);
+}
+.shell:hover .glow { opacity: 1; }
+
+/* 统一横向滚动轨道：内容放得下时自动居中，小屏超出时整体丝滑横向滚动 */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.dock-track {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0 26px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  scroll-padding-inline: 46px;
+  overscroll-behavior-x: contain;
+  --fade-size: 40px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+  animation: dock-fade-start linear both, dock-fade-end linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+}
+.dock-track::-webkit-scrollbar { display: none; }
+.dock-track.dragging { cursor: grabbing; }
+
+@keyframes dock-fade-start {
+  to { --fade-start: var(--fade-size); }
+}
+@keyframes dock-fade-end {
+  from { --fade-end: var(--fade-size); }
+}
+
+@supports not (animation-timeline: scroll()) {
+  .dock-track {
+    animation: none;
+    transition: --fade-start 0.18s ease, --fade-end 0.18s ease;
+  }
+  .dock-track.fade-l { --fade-start: var(--fade-size); }
+  .dock-track.fade-r { --fade-end: var(--fade-size); }
+}
+
+.dock-content {
+  display: flex;
+  align-items: center;
+  margin: 0 auto;
+  flex: 0 0 auto;
+}
+
+/* 左右悬浮液态玻璃翻页按钮（仅当对应方向有隐藏项时浮现） */
+.scroll-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%) scale(0.88);
+  z-index: 15;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(18, 22, 32, 0.72);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  outline: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease, background 0.15s ease;
+}
+.scroll-nav svg { width: 14px; height: 14px; display: block; }
+.scroll-nav-l { left: 8px; }
+.scroll-nav-r { right: 8px; }
+.scroll-nav.visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) scale(1);
+}
+.scroll-nav.visible:hover {
+  background: rgba(30, 38, 54, 0.88);
+  transform: translateY(-50%) scale(1.08);
+}
+.scroll-nav.visible:active {
+  transform: translateY(-50%) scale(0.95);
+}
+body.on-light .scroll-nav {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(11, 15, 20, 0.18);
+  color: #0b0f14;
+  box-shadow: 0 4px 12px rgba(11, 15, 20, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+body.on-light .scroll-nav.visible:hover {
+  background: rgba(255, 255, 255, 0.98);
+}
+
+/* 底部极细横向滚动进度胶囊（仅在内容超出时显示） */
+.scroll-track-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  transform: translateX(-50%);
+  width: 56px;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  z-index: 14;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  overflow: hidden;
+}
+.scroll-track-bar.visible { opacity: 1; }
+.scroll-track-thumb {
+  height: 100%;
+  width: 24px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.72);
+  will-change: transform, width;
+}
+body.on-light .scroll-track-bar { background: rgba(11, 15, 20, 0.14); }
+body.on-light .scroll-track-thumb { background: rgba(11, 15, 20, 0.56); }
+
+.group { position: relative; z-index: 1; display: flex; flex-direction: column; justify-content: center; min-width: 0; flex: 0 0 auto; }
+.group.hidden, .divider.hidden { display: none; }
+
+/* 运行中窗口状态指示点（常驻隐藏，仅在运行中/当前活动时平滑亮起） */
+.run-dot {
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--fg-dim);
+  opacity: 0;
+  pointer-events: none;
+  transition: width 0.2s ease, background 0.2s ease, opacity 0.2s ease;
+}
+.tile.win-running .run-dot {
+  width: 5px;
+  opacity: 0.85;
+}
+.tile.win-active .run-dot {
+  width: 14px;
+  background: var(--accent);
+  opacity: 1;
+  box-shadow: 0 0 6px var(--accent);
+}
+.tile.win-minimized .icon {
+  opacity: 0.68;
+}
+.tile.win-minimized .run-dot {
+  width: 5px;
+  opacity: 0.45;
+}
+
+/* 同类多窗口数量角标（如同时打开 3 个资源管理器时合并为 1 格并显示 3） */
+.win-badge {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+  pointer-events: none;
+  display: none;
+}
+.win-badge.show {
+  display: block;
+}
+body.on-light .win-badge {
+  background: rgba(15, 23, 42, 0.86);
+  color: #ffffff;
+}
+.label {
+  height: 17px; margin: 0 4px 7px; display: flex; justify-content: space-between; align-items: center;
+  font-size: 12px; font-weight: 600; letter-spacing: 0.03em; color: var(--fg-dim);
+}
+.hint { font-weight: 400; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+
+.divider {
+  position: relative; z-index: 1; width: 1px; height: 38px; align-self: center; margin: 0 12px; flex-shrink: 0;
+  background: linear-gradient(180deg, transparent, var(--hair) 20%, var(--hair) 80%, transparent);
+}
+
+.row { display: flex; gap: 4px; align-items: center; }
+
+.tile {
+  position: relative;
+  flex: 0 0 72px; width: 72px; height: 60px; padding: 0 2px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+  border: 0; background: transparent; color: inherit; font: inherit; cursor: default;
+  border-radius: 18px; outline: none;
+  transition: transform 0.24s cubic-bezier(0.22, 1.18, 0.36, 1), opacity 0.18s ease;
+  will-change: transform;
+}
+.icon {
+  position: relative;
+  width: 44px; height: 44px; border-radius: 12px;
+  display: grid; place-items: center;
+  background: transparent;
+  transition: transform 0.24s cubic-bezier(0.22, 1.18, 0.36, 1), filter 0.18s ease;
+}
+.icon img { width: 38px; height: 38px; object-fit: contain; image-rendering: -webkit-optimize-contrast; }
+.icon svg { width: 40px; height: 40px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.22)); }
+.icon .fallback { font-size: 22px; }
+
+/* 放大镜落在该图标上时：整体通透放大，像隔着凸透镜看进去 */
+.tile.magnified {
+  transform: scale(1.11) translateY(-1px);
+  z-index: 2;
+}
+.tile.magnified .icon {
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.24)) saturate(1.12);
+}
+.tile.pressed {
+  transform: scale(1.03) translateY(0);
+  transition-duration: 0.08s;
+}
+
+/* 键盘焦点双色环 */
+.tile:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-in), 0 0 0 4px var(--focus-out);
+}
+/* 底栏只保留图标：应用名称不再显示（悬停原生提示与 aria-label 仍保留，键盘/读屏不受影响） */
+.name {
+  display: none;
+  width: 100%; font-size: 13px; line-height: 17px; text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-shadow: var(--name-shadow);
+}
+
+/* 新建桌面项目提示 */
+.fresh-dot {
+  position: absolute; top: 1px; right: 1px;
+  width: 8px; height: 8px; border-radius: 99px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--fresh-ring);
+  pointer-events: none;
+}
+.tile.fresh .icon { animation: fresh 1.6s ease-in-out 2; }
+@keyframes fresh {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 2px var(--accent); }
+}
+
+.empty { align-self: center; padding: 0 12px; font-size: 13px; color: var(--fg-dim); white-space: nowrap; }
+
+/* =====================================================================
+ * iOS App Store 风格 Liquid Glass 悬浮放大镜液滴（.loupe）
+ * 罩在图标上方（pointer-events: none），通过 SVG 凸镜位移滤镜实时折射下方像素
+ * ===================================================================== */
+.loupe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 84px;
+  height: 68px;
+  border-radius: 24px;
+  pointer-events: none;
+  z-index: 10;
+  opacity: 0;
+  overflow: hidden;
+  transform-origin: center center;
+  will-change: transform, opacity;
+  /* 核心光学效果：SVG 凸镜边缘折射 + 轻微高饱和/清澈锐度 */
+  backdrop-filter: url(#loupe-refract) saturate(1.18) brightness(1.04) contrast(1.04);
+  -webkit-backdrop-filter: url(#loupe-refract) saturate(1.18) brightness(1.04) contrast(1.04);
+  background: linear-gradient(
+    168deg,
+    var(--loupe-fill-top) 0%,
+    var(--loupe-fill-mid) 26%,
+    transparent 68%,
+    var(--loupe-fill-bot) 100%
+  );
+  box-shadow: var(--loupe-shadow);
+  transition: opacity 0.18s ease;
+}
+.loupe.active {
+  opacity: 1;
+}
+/* 透镜曲面极细顶弧反光（不遮挡下方图标色彩） */
+.loupe-dome {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(82% 20% at 50% 0%, rgba(255, 255, 255, 0.36), transparent 100%),
+    radial-gradient(72% 16% at 50% 100%, rgba(255, 255, 255, 0.14), transparent 100%);
+}
+/* 玻璃液滴镜面高光环（Fresnel 边光 + 极微弱光学色散感） */
+.loupe-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(
+    138deg,
+    var(--loupe-rim-hi) 0%,
+    rgba(215, 240, 255, 0.55) 18%,
+    var(--loupe-rim-mid) 46%,
+    var(--loupe-rim-mid) 62%,
+    rgba(255, 224, 245, 0.42) 82%,
+    var(--loupe-rim-bot) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+/* 随鼠标局部偏移的小高光点（液滴表面反光随倾斜角度流动） */
+.loupe-spec {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    36px circle at var(--lx, 50%) var(--ly, 18%),
+    rgba(255, 255, 255, 0.24),
+    rgba(255, 255, 255, 0.03) 50%,
+    transparent 74%
+  );
+}
+
+/* ---- 无障碍状态 ---- */
+@media (prefers-reduced-transparency: reduce) {
+  .shell, .shell.has-backdrop { background: rgb(28, 28, 30); }
+  body.on-light .shell, body.on-light .shell.has-backdrop { background: rgb(242, 242, 245); }
+  .backdrop-layer, .glass-tint, .sheen, .rim, .glow { display: none; }
+  .loupe {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--tile-hover);
+    box-shadow: 0 0 0 1.5px var(--tile-border);
+  }
+  .loupe-dome, .loupe-spec { display: none; }
+}
+@media (prefers-contrast: more) {
+  .shell { background: rgb(18, 18, 20); }
+  body.on-light .shell { background: rgb(250, 250, 252); }
+  .label, .name, .empty { color: var(--fg); text-shadow: none; }
+  .divider { background: var(--fg); opacity: 0.45; }
+  .loupe {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: transparent;
+    box-shadow: 0 0 0 2px var(--fg);
+  }
+  .loupe-dome, .loupe-rim, .loupe-spec { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell, .tile, .icon, .glow, .loupe, .scroll-nav, .scroll-track-bar { transition: none; }
+  .shell { transform: none; }
+  .tile.magnified, .tile.pressed { transform: none; }
+  .tile.fresh .icon { animation: none; }
+  .loupe {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

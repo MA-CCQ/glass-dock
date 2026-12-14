@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <link rel="stylesheet" href="tray.css" />
+</head>
+<body>
+  <div id="card" class="card" role="dialog" aria-label="后台托盘应用">
+    <div class="backdrop-layer" aria-hidden="true">
+      <img id="backdropImg" class="backdrop-img" alt="" />
+    </div>
+    <div class="glass-tint" aria-hidden="true"></div>
+    <div class="sheen" aria-hidden="true"></div>
+
+    <div class="content">
+      <header class="header">
+        <span class="title">后台托盘</span>
+        <span id="countText" class="count"></span>
+      </header>
+
+      <div id="grid" class="grid" role="list"></div>
+    </div>
+  </div>
+  <script src="tray.js"></script>
+</body>
+</html>

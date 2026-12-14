@@ -1,0 +1,12 @@
+{
+  "name": "glass-dock",
+  "productName": "Glass Dock",
+  "version": "1.0.0",
+  "private": true,
+  "author": "BBin",
+  "description": "Liquid Glass desktop shell: top capsule status bar + magnifier Dock",
+  "main": "main.js",
+  "dependencies": {
+    "koffi": "^3.4.1"
+  }
+}

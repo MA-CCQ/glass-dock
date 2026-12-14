@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <!-- 共享 SVG 渐变定义与液态玻璃凸透镜折射滤镜 -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="glass-folder-back" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#69b8ff" />
+        <stop offset="100%" stop-color="#2563eb" />
+      </linearGradient>
+      <linearGradient id="glass-folder-front" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#b8e1ff" stop-opacity="0.96" />
+        <stop offset="55%" stop-color="#60a5fa" stop-opacity="0.94" />
+        <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.96" />
+      </linearGradient>
+      <!-- 液态玻璃凸镜折射滤镜：displacement map 由 panel.js 在启动时按圆角矩形 SDF 精确生成 -->
+      <filter id="loupe-refract" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">
+        <feImage id="loupeMap" result="lensMap" preserveAspectRatio="none" />
+        <feDisplacementMap in="SourceGraphic" in2="lensMap" scale="10" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+    </defs>
+  </svg>
+
+  <div id="shell" class="shell" role="toolbar" aria-label="Glass Dock 快捷启动栏">
+    <div class="backdrop-layer" aria-hidden="true">
+      <img id="backdropImg" class="backdrop-img" alt="" />
+    </div>
+    <div class="glass-tint" aria-hidden="true"></div>
+    <div class="sheen"></div>
+    <div class="rim"></div>
+    <div class="glow"></div>
+
+    <button id="scrollLeftBtn" class="scroll-nav scroll-nav-l" type="button" aria-label="向左滚动" tabindex="-1">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8 10 12.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+
+    <div id="dockTrack" class="dock-track">
+      <div id="dockContent" class="dock-content">
+        <section class="group" role="region" aria-label="常用固定">
+          <div class="row" id="pins"></div>
+        </section>
+
+        <div id="runningDivider" class="divider hidden" role="separator" aria-orientation="vertical"></div>
+
+        <section id="runningGroup" class="group hidden" role="region" aria-label="运行中的窗口">
+          <div class="row" id="running"></div>
+        </section>
+
+        <div class="divider" role="separator" aria-orientation="vertical"></div>
+
+        <section class="group" role="region" aria-label="桌面实时同步">
+          <div class="row" id="desk"></div>
+        </section>
+      </div>
+    </div>
+
+    <button id="scrollRightBtn" class="scroll-nav scroll-nav-r" type="button" aria-label="向右滚动" tabindex="-1">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+
+    <div id="scrollBar" class="scroll-track-bar" aria-hidden="true">
+      <div id="scrollThumb" class="scroll-track-thumb"></div>
+    </div>
+
+    <!-- iOS App Store 风格液态玻璃放大镜液滴（悬浮在图标上方，实时折射与弹性滑移） -->
+    <div id="loupe" class="loupe" aria-hidden="true">
+      <div class="loupe-dome"></div>
+      <div class="loupe-rim"></div>
+      <div class="loupe-spec"></div>
+    </div>
+  </div>
+  <script src="panel.js"></script>
+</body>
+</html>

@@ -1,0 +1,738 @@
+const shellEl = document.getElementById('shell');
+const dockTrackEl = document.getElementById('dockTrack');
+const dockContentEl = document.getElementById('dockContent');
+const scrollLeftBtn = document.getElementById('scrollLeftBtn');
+const scrollRightBtn = document.getElementById('scrollRightBtn');
+const scrollBarEl = document.getElementById('scrollBar');
+const scrollThumbEl = document.getElementById('scrollThumb');
+const pinsEl = document.getElementById('pins');
+const runningEl = document.getElementById('running');
+const runningGroupEl = document.getElementById('runningGroup');
+const runningDividerEl = document.getElementById('runningDivider');
+const runningCountEl = document.getElementById('runningCount');
+const deskEl = document.getElementById('desk');
+const deskCountEl = document.getElementById('deskCount');
+const loupeEl = document.getElementById('loupe');
+const loupeMapEl = document.getElementById('loupeMap');
+const backdropImgEl = document.getElementById('backdropImg');
+
+let seen = null; // 已见过的桌面项，用来标记“新出现”的
+let deskTotal = 0;
+let lastRunningSig = '';
+let lastWindowsPayload = { pinsRunning: {}, unpinned: [] };
+let lastDragEndAt = 0;
+
+const FALLBACK = { app: '🧩', file: '📄' };
+const KIND_LABEL = { folder: '文件夹', app: '应用', file: '文件' };
+const LOUPE_W = 84;
+const LOUPE_H = 68;
+const TILE_REF_HALF = 36; // 磁吸换算基准（固定值：tile 放大/按压时尺寸会变，用实时尺寸会让液滴左右跳）
+
+// 共享渐变定义在 panel.html 中，避免重复 id
+const FOLDER_SVG = `<svg viewBox="0 0 36 36" aria-hidden="true">
+  <path d="M3.5 9.5A2.8 2.8 0 0 1 6.3 6.7h7l2.9 2.9h13.5a2.8 2.8 0 0 1 2.8 2.8v14.8a2.8 2.8 0 0 1-2.8 2.8H6.3a2.8 2.8 0 0 1-2.8-2.8z" fill="url(#glass-folder-back)"/>
+  <path d="M3.5 14.2a2.2 2.2 0 0 1 2.2-2.2h24.6a2.2 2.2 0 0 1 2.2 2.2v13a2.8 2.8 0 0 1-2.8 2.8H6.3a2.8 2.8 0 0 1-2.8-2.8z" fill="url(#glass-folder-front)"/>
+  <path d="M5.7 12.8h24.6" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1" stroke-linecap="round"/>
+</svg>`;
+
+// ---------- 生成圆角矩形凸透镜折射位移图（SVG feDisplacementMap） ----------
+function buildLoupeDisplacementMap() {
+  if (!loupeMapEl) return;
+  const w = LOUPE_W * 2;
+  const h = LOUPE_H * 2;
+  const radius = 48; // 对应 CSS border-radius: 24px（2x 精度）
+  const bevel = 18;  // 边缘弯曲折射带宽度（9px 视觉宽度，避免压到文字笔画）
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(w, h);
+  const data = img.data;
+
+  const halfW = w / 2;
+  const halfH = h / 2;
+  const bx = halfW - radius;
+  const by = halfH - radius;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const px = x + 0.5 - halfW;
+      const py = y + 0.5 - halfH;
+
+      // 圆角矩形精确有向距离场（SDF）与法线
+      const qx = Math.abs(px) - bx;
+      const qy = Math.abs(py) - by;
+      const ox = Math.max(qx, 0);
+      const oy = Math.max(qy, 0);
+      const outLen = Math.hypot(ox, oy);
+      const d = outLen + Math.min(Math.max(qx, qy), 0) - radius;
+
+      let dx = 0;
+      let dy = 0;
+      if (d <= 0) {
+        // 1) 内部柔和凸镜放大（向中心回采样，保持文字与图标锐利）
+        const nxCenter = px / halfW;
+        const nyCenter = py / halfH;
+        dx = -nxCenter * 0.16;
+        dy = -nyCenter * 0.16;
+
+        // 2) 边缘玻璃弯月面强折射（越靠近玻璃边缘弯曲越明显）
+        if (d > -bevel) {
+          const t = Math.max(0, Math.min(1, (bevel + d) / bevel));
+          const bend = t * t * 0.84;
+          let gx = 0;
+          let gy = 0;
+          if (outLen > 0.0001) {
+            gx = (Math.sign(px) * ox) / outLen;
+            gy = (Math.sign(py) * oy) / outLen;
+          } else if (qx > qy) {
+            gx = Math.sign(px);
+          } else {
+            gy = Math.sign(py);
+          }
+          dx -= gx * bend;
+          dy -= gy * bend;
+        }
+      }
+
+      const idx = (y * w + x) * 4;
+      data[idx] = Math.max(0, Math.min(255, Math.round(128 + dx * 127)));
+      data[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + dy * 127)));
+      data[idx + 2] = 128;
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const url = canvas.toDataURL('image/png');
+  loupeMapEl.setAttribute('href', url);
+  loupeMapEl.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', url);
+}
+
+// ---------- iOS App Store 风格液态玻璃放大镜控制器 ----------
+const rmQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+const loupe = {
+  active: false,
+  tile: null,
+  pressed: false,
+  cx: 0,
+  cy: 0,
+  tx: 0,
+  ty: 0,
+  vx: 0,
+  vy: 0,
+  raf: 0,
+  magX: 0,
+  magY: 0,
+
+  tileCenter(el) {
+    const sr = shellEl.getBoundingClientRect();
+    const tr = el.getBoundingClientRect();
+    return {
+      x: tr.left - sr.left + tr.width / 2,
+      y: tr.top - sr.top + tr.height / 2,
+    };
+  },
+
+  applyTransform(x, y, sx = 1, sy = 1) {
+    const left = x - LOUPE_W / 2;
+    const top = y - LOUPE_H / 2;
+    loupeEl.style.transform = `translate3d(${left.toFixed(2)}px, ${top.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+  },
+
+  attach(el, snap = false) {
+    if (!el || !loupeEl) return;
+    if (this.tile && this.tile !== el) {
+      this.tile.classList.remove('magnified', 'pressed');
+    }
+    this.tile = el;
+    el.classList.add('magnified');
+
+    // 液滴固定停在图标中心（不再磁吸跟随光标，避免黏着光标轻微晃动）
+    this.magX = 0;
+    this.magY = 0;
+    const c = this.tileCenter(el);
+    this.tx = c.x;
+    this.ty = c.y;
+
+    const firstShow = !this.active;
+    this.active = true;
+    loupeEl.classList.add('active');
+
+    if (firstShow || snap || rmQuery.matches) {
+      this.cx = this.tx;
+      this.cy = this.ty;
+      this.vx = 0;
+      this.vy = 0;
+      this.applyTransform(this.cx, this.cy, 1, 1);
+      return;
+    }
+    this.ensureLoop();
+  },
+
+  updatePointer(el, clientX, clientY) {
+    if (!el) return;
+    // 只保留「表面高光随光标倾斜」：液滴本体固定在图标中心，不磁吸跟随光标，
+    // 因此不会再出现黏着光标轻微晃动 / 左右摇摆的情况。
+    const tr = el.getBoundingClientRect();
+    const relX = (clientX - (tr.left + tr.width / 2)) / TILE_REF_HALF;
+    const relY = (clientY - (tr.top + tr.height / 2)) / TILE_REF_HALF;
+    const lx = 50 + Math.max(-32, Math.min(32, relX * 28));
+    const ly = 26 + Math.max(-18, Math.min(24, relY * 18));
+    loupeEl.style.setProperty('--lx', `${lx.toFixed(1)}%`);
+    loupeEl.style.setProperty('--ly', `${ly.toFixed(1)}%`);
+  },
+
+  setPressed(down) {
+    this.pressed = down;
+    if (this.tile) this.tile.classList.toggle('pressed', down);
+    if (this.active && !rmQuery.matches) this.ensureLoop();
+  },
+
+  detach() {
+    if (this.tile) {
+      this.tile.classList.remove('magnified', 'pressed');
+      this.tile = null;
+    }
+    this.active = false;
+    this.pressed = false;
+    this.magX = 0;
+    this.magY = 0;
+    loupeEl.classList.remove('active');
+    if (this.raf) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    }
+  },
+
+  syncPosition() {
+    if (!this.active || !this.tile || !this.tile.isConnected) return;
+    const sr = shellEl.getBoundingClientRect();
+    const tr = this.tile.getBoundingClientRect();
+    // 图标滑出可视轨道边缘时自动收起放大镜，避免液滴悬空挡在翻页箭头上
+    if (tr.left < sr.left + 12 || tr.right > sr.right - 12) {
+      this.detach();
+      return;
+    }
+    const c = this.tileCenter(this.tile);
+    this.tx = c.x;
+    this.ty = c.y;
+    if (rmQuery.matches) {
+      this.cx = this.tx;
+      this.cy = this.ty;
+      this.applyTransform(this.cx, this.cy, 1, 1);
+    } else {
+      this.ensureLoop();
+    }
+  },
+
+  // 底栏内容变化（新增运行中窗口 → 整条轨道重新居中、图标横向位移）时，
+  // 放大镜直接瞬移到新位置，不走弹簧动画，避免液滴左右摇晃一下
+  snapPosition() {
+    if (!this.active || !this.tile || !this.tile.isConnected) return;
+    const c = this.tileCenter(this.tile);
+    this.cx = c.x;
+    this.cy = c.y;
+    this.tx = this.cx;
+    this.ty = this.cy;
+    this.vx = 0;
+    this.vy = 0;
+    const s = this.pressed ? 1.05 : 1;
+    this.applyTransform(this.cx, this.cy, s, s);
+  },
+
+  ensureLoop() {
+    if (this.raf) return;
+    const step = () => {
+      this.raf = 0;
+      if (!this.active) return;
+
+      // 临界阻尼偏弹性的液态弹簧参数
+      const stiffness = 0.24;
+      const damping = 0.74;
+      this.vx = (this.vx + (this.tx - this.cx) * stiffness) * damping;
+      this.vy = (this.vy + (this.ty - this.cy) * stiffness) * damping;
+      this.cx += this.vx;
+      this.cy += this.vy;
+
+      // 速度驱动液滴弹性形变（横向滑移时微微拉长、变扁）
+      const speedX = Math.abs(this.vx);
+      const stretch = Math.min(0.03, speedX * 0.003);
+      const pressBoost = this.pressed ? 1.05 : 1.0;
+      const sx = pressBoost * (1 + stretch);
+      const sy = pressBoost * (1 - stretch * 0.52);
+
+      this.applyTransform(this.cx, this.cy, sx, sy);
+
+      const settled =
+        Math.abs(this.tx - this.cx) < 0.15 &&
+        Math.abs(this.ty - this.cy) < 0.15 &&
+        Math.abs(this.vx) < 0.12 &&
+        Math.abs(this.vy) < 0.12;
+
+      if (!settled) {
+        this.raf = requestAnimationFrame(step);
+      } else {
+        this.cx = this.tx;
+        this.cy = this.ty;
+        this.vx = 0;
+        this.vy = 0;
+        this.applyTransform(this.cx, this.cy, pressBoost, pressBoost);
+      }
+    };
+    this.raf = requestAnimationFrame(step);
+  },
+};
+
+function tile(item, onContext, isFresh = false, opts = null) {
+  const btn = document.createElement('button');
+  btn.className = isFresh ? 'tile fresh' : 'tile';
+  if (opts && opts.winRunning) btn.classList.add('win-running');
+  if (opts && opts.winActive) btn.classList.add('win-active');
+  if (opts && opts.winMinimized) btn.classList.add('win-minimized');
+  btn.title = (opts && opts.tooltip) || item.name;
+  btn.setAttribute('aria-label', `${item.name}（${KIND_LABEL[item.kind] || '项目'}${isFresh ? '，新建' : ''}）`);
+  const icon = document.createElement('div');
+  icon.className = 'icon';
+  if (item.kind === 'folder') {
+    icon.innerHTML = FOLDER_SVG;
+  } else if (item.icon) {
+    const img = document.createElement('img');
+    img.src = item.icon;
+    img.alt = '';
+    img.draggable = false;
+    icon.appendChild(img);
+  } else {
+    const fb = document.createElement('span');
+    fb.className = 'fallback';
+    fb.setAttribute('aria-hidden', 'true');
+    fb.textContent = FALLBACK[item.kind] || '📄';
+    icon.appendChild(fb);
+  }
+  if (isFresh) {
+    const dot = document.createElement('span');
+    dot.className = 'fresh-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    icon.appendChild(dot);
+  }
+  if (opts && opts.showRunDot) {
+    const badge = document.createElement('span');
+    badge.className = opts.winCount > 1 ? 'win-badge show' : 'win-badge';
+    badge.textContent = opts.winCount > 1 ? String(opts.winCount) : '';
+    badge.setAttribute('aria-hidden', 'true');
+    icon.appendChild(badge);
+    btn._badgeEl = badge;
+  }
+  const name = document.createElement('div');
+  name.className = 'name';
+  name.textContent = item.name;
+  btn.append(icon, name);
+
+  if (opts && opts.showRunDot) {
+    const rdot = document.createElement('span');
+    rdot.className = 'run-dot';
+    rdot.setAttribute('aria-hidden', 'true');
+    btn.appendChild(rdot);
+  }
+
+  btn.addEventListener('pointerenter', (e) => {
+    loupe.updatePointer(btn, e.clientX, e.clientY);
+    loupe.attach(btn);
+  });
+  btn.addEventListener('pointermove', (e) => {
+    loupe.updatePointer(btn, e.clientX, e.clientY);
+  });
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button === 0) loupe.setPressed(true);
+  });
+  btn.addEventListener('pointerup', () => loupe.setPressed(false));
+  btn.addEventListener('pointercancel', () => loupe.setPressed(false));
+  // 指针离开图标时立刻解除按压态：否则点击后（窗口隐藏导致 pointerup 丢失）
+  // 按压状态会一直挂着，放大镜的磁吸跟随随之失效
+  btn.addEventListener('pointerleave', () => loupe.setPressed(false));
+  btn.addEventListener('focus', () => {
+    loupe.magX = 0;
+    loupe.magY = 0;
+    loupe.attach(btn);
+  });
+
+  btn.addEventListener('click', () => {
+    if (Date.now() - lastDragEndAt < 120) return;
+    if (btn._winIds && btn._winIds.length > 1 && window.dock.focusWindowGroup) {
+      window.dock.focusWindowGroup(btn._winIds);
+    } else if (btn._winId) {
+      window.dock.focusWindow(btn._winId);
+    } else if (opts && typeof opts.onClick === 'function') {
+      opts.onClick();
+    } else {
+      window.dock.open(item.path);
+    }
+  });
+  btn.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onContext();
+  });
+  btn._onContext = onContext;
+  btn._baseTitle = item.name;
+  return btn;
+}
+
+// 同步常用图标原位运行指示点 + 数量角标
+function applyPinRunningStates(pinsRunning = {}) {
+  const pinTiles = pinsEl.querySelectorAll('.tile');
+  pinTiles.forEach((el, idx) => {
+    const r = pinsRunning[idx];
+    el._winId = r ? r.id : '';
+    el._winIds = r && Array.isArray(r.ids) ? r.ids : [];
+    el.classList.toggle('win-running', Boolean(r));
+    el.classList.toggle('win-active', Boolean(r && r.active));
+    el.classList.toggle('win-minimized', Boolean(r && r.minimized));
+    el.title = r && r.title ? r.title : (el._baseTitle || '');
+    if (el._badgeEl) {
+      const cnt = r && r.count > 1 ? r.count : 0;
+      el._badgeEl.textContent = cnt ? String(cnt) : '';
+      el._badgeEl.classList.toggle('show', cnt > 1);
+    }
+  });
+}
+
+function renderRunning(payload) {
+  const normalized = Array.isArray(payload)
+    ? { pinsRunning: {}, unpinned: payload }
+    : (payload || { pinsRunning: {}, unpinned: [] });
+  lastWindowsPayload = normalized;
+  applyPinRunningStates(normalized.pinsRunning || {});
+
+  const wins = normalized.unpinned || [];
+  if (!runningEl || !runningGroupEl || !runningDividerEl) return;
+  const show = wins.length > 0;
+  runningGroupEl.classList.toggle('hidden', !show);
+  runningDividerEl.classList.toggle('hidden', !show);
+  if (runningCountEl) runningCountEl.textContent = show ? `${wins.length}` : '';
+  if (!show) {
+    lastRunningSig = '';
+    runningEl.replaceChildren();
+    requestAnimationFrame(updateScrollChrome);
+    return;
+  }
+
+  const structSig = wins.map((w) => `${w.id}|${w.name}|${w.icon ? 1 : 0}`).join(';;');
+  if (structSig === lastRunningSig && runningEl.children.length === wins.length) {
+    wins.forEach((w, idx) => {
+      const el = runningEl.children[idx];
+      if (!el) return;
+      el._winId = w.id;
+      el._winIds = w.ids || [w.id];
+      el._windows = w.windows || [];
+      el.classList.toggle('win-running', true);
+      el.classList.toggle('win-active', Boolean(w.active));
+      el.classList.toggle('win-minimized', Boolean(w.minimized));
+      el.title = w.title || w.name;
+      if (el._badgeEl) {
+        const cnt = w.count > 1 ? w.count : 0;
+        el._badgeEl.textContent = cnt ? String(cnt) : '';
+        el._badgeEl.classList.toggle('show', cnt > 1);
+      }
+    });
+    return;
+  }
+
+  lastRunningSig = structSig;
+  runningEl.replaceChildren(
+    ...wins.map((w) => {
+      const btn = tile(
+        { name: w.name, path: w.exePath || '', kind: 'app', icon: w.icon || '' },
+        (pos) => window.dock.context({ type: 'win', id: w.id, windows: btn._windows || w.windows, exePath: w.exePath, name: w.name, ...pos }),
+        false,
+        {
+          showRunDot: true,
+          winRunning: true,
+          winCount: w.count || 1,
+          winActive: Boolean(w.active),
+          winMinimized: Boolean(w.minimized),
+          tooltip: w.title || w.name,
+        }
+      );
+      btn._winId = w.id;
+      btn._winIds = w.ids || [w.id];
+      btn._windows = w.windows || [];
+      return btn;
+    })
+  );
+  requestAnimationFrame(updateScrollChrome);
+  requestAnimationFrame(() => loupe.snapPosition());
+}
+
+// 更新统一轨道的左右翻页箭头、渐隐标记与底部进度胶囊
+function updateScrollChrome() {
+  if (!dockTrackEl) return;
+  const sw = dockTrackEl.scrollWidth;
+  const cw = dockTrackEl.clientWidth;
+  const maxScroll = Math.max(0, sw - cw);
+  const overflow = maxScroll > 2;
+  const sl = dockTrackEl.scrollLeft;
+  const canLeft = overflow && sl > 2;
+  const canRight = overflow && sl < maxScroll - 2;
+
+  dockTrackEl.classList.toggle('fade-l', canLeft);
+  dockTrackEl.classList.toggle('fade-r', canRight);
+  if (scrollLeftBtn) scrollLeftBtn.classList.toggle('visible', canLeft);
+  if (scrollRightBtn) scrollRightBtn.classList.toggle('visible', canRight);
+
+  if (scrollBarEl && scrollThumbEl) {
+    scrollBarEl.classList.toggle('visible', overflow);
+    if (overflow) {
+      const barW = 56;
+      const thumbW = Math.max(14, Math.min(barW - 8, Math.round((cw / sw) * barW)));
+      const ratio = maxScroll > 0 ? Math.max(0, Math.min(1, sl / maxScroll)) : 0;
+      const offset = Math.round(ratio * (barW - thumbW));
+      scrollThumbEl.style.width = `${thumbW}px`;
+      scrollThumbEl.style.transform = `translate3d(${offset}px, 0, 0)`;
+    }
+  }
+  if (deskCountEl) deskCountEl.textContent = '';
+  loupe.syncPosition();
+}
+
+function render(state) {
+  loupe.detach();
+  pinsEl.replaceChildren(
+    ...state.pins.map((p, i) =>
+      tile(p, (pos) => window.dock.context({ type: 'pin', index: i, ...pos }), false, { showRunDot: true })
+    )
+  );
+  if (!state.pins.length) {
+    const e = document.createElement('div');
+    e.className = 'empty';
+    e.textContent = '右键桌面项可固定';
+    pinsEl.appendChild(e);
+  }
+  applyPinRunningStates((lastWindowsPayload && lastWindowsPayload.pinsRunning) || {});
+
+  const fresh = new Set();
+  if (seen) state.desk.forEach((d) => !seen.has(d.path) && fresh.add(d.path));
+  seen = new Set(state.desk.map((d) => d.path));
+  deskTotal = state.desk.length;
+
+  deskEl.replaceChildren(
+    ...state.desk.map((d) => tile(d, (pos) => window.dock.context({ type: 'desk', path: d.path, ...pos }), fresh.has(d.path)))
+  );
+  if (!state.desk.length) {
+    const e = document.createElement('div');
+    e.className = 'empty';
+    e.textContent = '桌面很干净';
+    deskEl.appendChild(e);
+  }
+  if (fresh.size && dockTrackEl) {
+    dockTrackEl.scrollLeft = dockTrackEl.scrollWidth;
+  }
+  requestAnimationFrame(updateScrollChrome);
+}
+
+// 离开面板区域时收起放大镜液滴
+shellEl.addEventListener('pointerleave', () => loupe.detach());
+window.addEventListener('pointerup', () => loupe.setPressed(false));
+window.addEventListener('blur', () => { loupe.setPressed(false); loupe.detach(); });
+
+// 整个底栏任意位置：鼠标竖向滚轮 / 触控板双指横向或竖向滑动 → 统一丝滑横向滚动
+let wheelTarget = 0;
+let wheelRaf = 0;
+function stopWheelAnim() {
+  if (wheelRaf) {
+    cancelAnimationFrame(wheelRaf);
+    wheelRaf = 0;
+  }
+}
+function animateWheelScroll() {
+  wheelRaf = 0;
+  if (!dockTrackEl) return;
+  const maxScroll = Math.max(0, dockTrackEl.scrollWidth - dockTrackEl.clientWidth);
+  wheelTarget = Math.max(0, Math.min(maxScroll, wheelTarget));
+  const diff = wheelTarget - dockTrackEl.scrollLeft;
+  if (Math.abs(diff) < 0.6 || rmQuery.matches) {
+    dockTrackEl.scrollLeft = wheelTarget;
+    updateScrollChrome();
+    return;
+  }
+  dockTrackEl.scrollLeft += diff * 0.28;
+  updateScrollChrome();
+  wheelRaf = requestAnimationFrame(animateWheelScroll);
+}
+
+shellEl.addEventListener('wheel', (e) => {
+  if (!dockTrackEl) return;
+  const maxScroll = dockTrackEl.scrollWidth - dockTrackEl.clientWidth;
+  if (maxScroll <= 2) return;
+  const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 240 : 1;
+  const dx = e.deltaX * unit;
+  const dy = e.deltaY * unit;
+  const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+  if (!delta) return;
+  e.preventDefault();
+
+  // 触控板精细小增量直接 1:1 跟随；鼠标离散滚轮刻度走顺滑缓动
+  const isDiscreteWheel = Math.abs(dx) < 1 && Math.abs(dy) >= 40 && !rmQuery.matches;
+  if (isDiscreteWheel) {
+    if (!wheelRaf) wheelTarget = dockTrackEl.scrollLeft;
+    wheelTarget = Math.max(0, Math.min(maxScroll, wheelTarget + delta * 1.05));
+    if (!wheelRaf) wheelRaf = requestAnimationFrame(animateWheelScroll);
+  } else {
+    stopWheelAnim();
+    dockTrackEl.scrollLeft = Math.max(0, Math.min(maxScroll, dockTrackEl.scrollLeft + delta));
+    updateScrollChrome();
+  }
+}, { passive: false });
+
+// 左键按住横向拖拽底栏（超过 6px 触发，不误触点击打开应用）
+if (dockTrackEl) {
+  let dragPointerId = null;
+  let dragStartX = 0;
+  let dragStartScroll = 0;
+  let dragging = false;
+
+  dockTrackEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (dockTrackEl.scrollWidth <= dockTrackEl.clientWidth + 2) return;
+    stopWheelAnim();
+    dragPointerId = e.pointerId;
+    dragStartX = e.clientX;
+    dragStartScroll = dockTrackEl.scrollLeft;
+    dragging = false;
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (dragPointerId !== e.pointerId) return;
+    const dx = e.clientX - dragStartX;
+    if (!dragging && Math.abs(dx) > 6) {
+      dragging = true;
+      loupe.detach();
+      dockTrackEl.classList.add('dragging');
+    }
+    if (dragging) {
+      const maxScroll = Math.max(0, dockTrackEl.scrollWidth - dockTrackEl.clientWidth);
+      dockTrackEl.scrollLeft = Math.max(0, Math.min(maxScroll, dragStartScroll - dx));
+      updateScrollChrome();
+    }
+  });
+
+  const endDrag = (e) => {
+    if (dragPointerId !== e.pointerId) return;
+    if (dragging) {
+      lastDragEndAt = Date.now();
+      dockTrackEl.classList.remove('dragging');
+    }
+    dragPointerId = null;
+    dragging = false;
+  };
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+
+  dockTrackEl.addEventListener('scroll', updateScrollChrome, { passive: true });
+}
+
+// 左右翻页玻璃按钮
+function stepScroll(dir) {
+  if (!dockTrackEl) return;
+  stopWheelAnim();
+  loupe.detach();
+  const step = Math.max(220, Math.round(dockTrackEl.clientWidth * 0.55));
+  const maxScroll = Math.max(0, dockTrackEl.scrollWidth - dockTrackEl.clientWidth);
+  const target = Math.max(0, Math.min(maxScroll, dockTrackEl.scrollLeft + dir * step));
+  dockTrackEl.scrollTo({ left: target, behavior: rmQuery.matches ? 'auto' : 'smooth' });
+}
+if (scrollLeftBtn) {
+  scrollLeftBtn.addEventListener('pointerenter', () => loupe.detach());
+  scrollLeftBtn.addEventListener('click', (e) => { e.stopPropagation(); stepScroll(-1); });
+}
+if (scrollRightBtn) {
+  scrollRightBtn.addEventListener('pointerenter', () => loupe.detach());
+  scrollRightBtn.addEventListener('click', (e) => { e.stopPropagation(); stepScroll(1); });
+}
+
+if (typeof ResizeObserver !== 'undefined' && dockTrackEl) {
+  const ro = new ResizeObserver(() => updateScrollChrome());
+  ro.observe(dockTrackEl);
+  if (dockContentEl) ro.observe(dockContentEl);
+}
+window.addEventListener('resize', updateScrollChrome);
+
+// 光标环境光斑（换算为 .shell 内部坐标）
+shellEl.addEventListener('mousemove', (e) => {
+  const sr = shellEl.getBoundingClientRect();
+  shellEl.style.setProperty('--mx', `${e.clientX - sr.left}px`);
+  shellEl.style.setProperty('--my', `${e.clientY - sr.top}px`);
+});
+
+// 空白处右键 → 设置菜单
+document.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  window.dock.context({ type: 'bg' });
+});
+
+// 完整键盘导航（方向键移动时，液态放大镜同样跟随滑移）
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    window.dock.hide();
+    return;
+  }
+  const tiles = Array.from(document.querySelectorAll('.tile'));
+  if (!tiles.length) return;
+  const idx = tiles.indexOf(document.activeElement);
+
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
+    e.preventDefault();
+    let next = 0;
+    if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tiles.length - 1;
+    else if (idx === -1) next = e.key === 'ArrowRight' ? 0 : tiles.length - 1;
+    else next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + tiles.length) % tiles.length;
+    tiles[next].focus();
+    tiles[next].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  } else if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && idx !== -1) {
+    e.preventDefault();
+    const r = tiles[idx].getBoundingClientRect();
+    tiles[idx]._onContext({ x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) });
+  }
+});
+
+// 同步系统「减少动态效果」到主进程，控制窗口位移滑入动画
+const syncReducedMotion = () => window.dock.reportReducedMotion && window.dock.reportReducedMotion(rmQuery.matches);
+syncReducedMotion();
+rmQuery.addEventListener('change', syncReducedMotion);
+
+// 供离屏自检展示放大镜悬浮状态与横向滚动状态
+window.__previewLoupe = (index) => {
+  const tiles = document.querySelectorAll('.tile');
+  const t = tiles[index];
+  if (t) loupe.attach(t, true);
+};
+window.__scrollDock = (px) => {
+  if (!dockTrackEl) return;
+  dockTrackEl.scrollLeft = px;
+  updateScrollChrome();
+};
+
+buildLoupeDisplacementMap();
+window.dock.onState(render);
+if (window.dock.onWindows) window.dock.onWindows(renderRunning);
+window.dock.onVisible((v) => {
+  shellEl.classList.toggle('in', v);
+  if (!v) loupe.detach();
+  else requestAnimationFrame(updateScrollChrome);
+});
+window.dock.onBackdrop((light) => document.body.classList.toggle('on-light', Boolean(light)));
+if (window.dock.onBackdropImage) {
+  window.dock.onBackdropImage((url) => {
+    if (url && backdropImgEl) {
+      backdropImgEl.src = url;
+      shellEl.classList.add('has-backdrop');
+    } else {
+      shellEl.classList.remove('has-backdrop');
+      if (backdropImgEl) backdropImgEl.removeAttribute('src');
+    }
+  });
+}
+window.dock.getState().then(render);
+if (window.dock.getWindows) window.dock.getWindows().then(renderRunning);

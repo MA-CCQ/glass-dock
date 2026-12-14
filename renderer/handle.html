@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'" />
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+    .pill {
+      position: absolute; left: 50%; bottom: 3px; transform: translateX(-50%);
+      width: 108px; height: 5px; border-radius: 99px;
+      background: linear-gradient(90deg, rgba(255,255,255,.45), rgba(255,255,255,.92), rgba(255,255,255,.45));
+      box-shadow: 0 0 0 0.5px rgba(255,255,255,.45), 0 1px 6px rgba(0,0,0,.42);
+      opacity: 0.84;
+      transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, background 0.25s ease, box-shadow 0.25s ease;
+    }
+    /* 背后为亮内容时切深色感应条（类似 iOS Home Indicator 自适应） */
+    body.on-light .pill {
+      background: linear-gradient(90deg, rgba(15,23,42,.38), rgba(15,23,42,.78), rgba(15,23,42,.38));
+      box-shadow: 0 0 0 0.5px rgba(255,255,255,.65), 0 1px 5px rgba(255,255,255,.55);
+    }
+    /* 光标进入热区等待展开时的轻量预反馈 */
+    body.dwelling .pill {
+      width: 136px;
+      opacity: 1;
+    }
+    @media (prefers-contrast: more) {
+      .pill { opacity: 1; background: #ffffff; box-shadow: 0 0 0 1px #000000; }
+      body.on-light .pill { background: #0b0f14; box-shadow: 0 0 0 1px #ffffff; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .pill { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="pill"></div>
+  <script>
+    if (window.dock && window.dock.onHandleState) {
+      window.dock.onHandleState(({ light, dwelling }) => {
+        if (typeof light === 'boolean') document.body.classList.toggle('on-light', light);
+        if (typeof dwelling === 'boolean') document.body.classList.toggle('dwelling', dwelling);
+      });
+    }
+  </script>
+</body>
+</html>
