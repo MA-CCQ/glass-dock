@@ -299,153 +299,9 @@ function initDefaultPins() {
 }
 
 // ---------- 图标 ----------
-const iconCache = new Map();
-// 侧车图标（DATA_DIR/icons/*.png）。换一台电脑安装时这个目录是空的、包里也不带图标，
-// 所以图标缺失时要在本机现场从 exe / 快捷方式提取一次，之后走缓存 —— 否则只能退回
-// Shell 的通用图标，看起来就像「全变成默认图标了」。
-const ICON_DIR = path.join(DATA_DIR, 'icons');
-const iconFailed = new Set();   // 提取失败过的源文件，不再重复尝试
-let iconScriptPath = null;      // null=未复制过，''=复制失败，非空=可用脚本路径
-let iconJobs = 0;
-const iconQueue = [];
-
-function readSidecarIcon(p) {
-  try {
-    if (!fs.existsSync(p)) return '';
-    const img = nativeImage.createFromPath(p);
-    if (img.isEmpty()) return '';
-    return img.resize({ width: 64, height: 64, quality: 'best' }).toDataURL();
-  } catch {
-    return '';
-  }
-}
-
-// PowerShell 无法直接执行 asar 内的脚本，先把提取脚本复制到用户数据目录
-function iconExtractScript() {
-  if (iconScriptPath !== null) return iconScriptPath;
-  const dst = path.join(DATA_DIR, 'tools', 'extract-icon.ps1');
-  try {
-    if (!fs.existsSync(dst)) {
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.copyFileSync(path.join(__dirname, 'tools', 'extract-icon.ps1'), dst);
-    }
-    iconScriptPath = fs.existsSync(dst) ? dst : '';
-  } catch (e) {
-    log('icon script copy failed', e.message);
-    iconScriptPath = '';
-  }
-  return iconScriptPath;
-}
-
-function pumpIconQueue() {
-  while (iconJobs < 2 && iconQueue.length) {
-    const job = iconQueue.shift();
-    const script = iconExtractScript();
-    if (!script) { job.resolve(false); continue; }
-    iconJobs++;
-    let settled = false;
-    const done = (ok) => {
-      if (settled) return;
-      settled = true;
-      iconJobs--;
-      job.resolve(ok && fs.existsSync(job.dst));
-      pumpIconQueue();
-    };
-    try {
-      const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-        '-File', script, '-Path', job.src, '-Out', job.dst, '-Size', '256'], { windowsHide: true, stdio: 'ignore' });
-      child.on('error', () => done(false));
-      child.on('exit', (code) => done(code === 0));
-      setTimeout(() => { try { child.kill(); } catch {} done(false); }, 20000);
-    } catch {
-      done(false);
-    }
-  }
-}
-
-function extractIconSidecar(src, dst) {
-  return new Promise((resolve) => {
-    try { fs.mkdirSync(path.dirname(dst), { recursive: true }); } catch {}
-    iconQueue.push({ src, dst, resolve });
-    pumpIconQueue();
-  });
-}
-
-// 后台提取，不阻塞首屏：先返回能拿到的图标，提取完清缓存让面板整体刷新一次
-const iconPending = new Set();
-function requestIconExtraction(src, dst) {
-  if (iconPending.has(src) || iconFailed.has(src)) return;
-  iconPending.add(src);
-  extractIconSidecar(src, dst).then((ok) => {
-    iconPending.delete(src);
-    if (ok) {
-      iconCache.clear();
-      scheduleRefresh();
-    } else {
-      iconFailed.add(src);
-    }
-  });
-}
-
-// 启动后静默预热常用应用图标：新安装的电脑 icons 目录是空的，
-// 这里提前提取好，第一次打开面板就是高清图标，不会先闪一下默认图标。
-async function warmPinIcons() {
-  const pins = config.pins.filter((p) => fs.existsSync(p.path));
-  for (const p of pins) {
-    try {
-      await iconFor({ name: p.name, path: p.path, kind: p.kind, mtime: p.mtime });
-    } catch {}
-  }
-  scheduleRefresh();
-}
-async function iconFor(item) {
-  if (item.kind === 'folder') return ''; // 文件夹用界面里自绘的玻璃文件夹图标
-  const key = item.path + '|' + (item.mtime || 0);
-  if (iconCache.has(key)) return iconCache.get(key);
-  // 优先使用已生成的侧车高清图标（含 tools/extract-icon.ps1 与 tray_*.png）：
-  // app.getFileIcon() 对部分应用（PNG 压缩的大图标 exe）只会返回通用图标
-  const fileBase = path.basename(item.path, path.extname(item.path));
-  const safeBase = fileBase.toLowerCase().replace(/[^a-z0-9._-]/g, '_');
-  const sidecarCandidates = [
-    path.join(DATA_DIR, 'icons', fileBase + '.png'),
-    item.name ? path.join(DATA_DIR, 'icons', item.name + '.png') : '',
-    path.join(DATA_DIR, 'icons', `tray_${safeBase}.png`),
-  ].filter(Boolean);
-  for (const sidecar of sidecarCandidates) {
-    const sUrl = readSidecarIcon(sidecar);
-    if (sUrl) {
-      iconCache.set(key, sUrl);
-      return sUrl;
-    }
-  }
-  const candidates = [];
-  if (path.extname(item.path).toLowerCase() === '.lnk') {
-    try {
-      const link = shell.readShortcutLink(item.path);
-      if (link.icon && fs.existsSync(link.icon) && !link.iconIndex) candidates.push(link.icon);
-      if (link.target && fs.existsSync(link.target)) candidates.push(link.target);
-    } catch {}
-  }
-  candidates.push(item.path);
-  // 本机现场提取（新装的电脑没有 icons 目录，这是高清图标的主要来源）
-  const iconSrc = candidates.find((c) => /\.(exe|ico|lnk)$/i.test(c)) || '';
-  if (iconSrc) requestIconExtraction(iconSrc, path.join(ICON_DIR, safeBase + '.png'));
-  let url = '';
-  for (const src of candidates) {
-    try {
-      if (path.extname(src).toLowerCase() === '.ico') {
-        // .ico 直接读，清晰度更高
-        const img = nativeImage.createFromPath(src);
-        if (!img.isEmpty()) url = img.resize({ width: 64, height: 64, quality: 'best' }).toDataURL();
-      } else {
-        url = (await app.getFileIcon(src, { size: 'large' })).toDataURL();
-      }
-    } catch {}
-    if (url) break;
-  }
-  iconCache.set(key, url);
-  return url;
-}
+const { iconFor, iconForExe, read: readIcon } = require('./lib/icons').createIcons({
+  dir: path.join(DATA_DIR, 'icons'), app, shell, nativeImage, onReady: scheduleRefresh,
+});
 
 async function refresh() {
   const pins = config.pins.filter((p) => fs.existsSync(p.path));
@@ -505,35 +361,6 @@ function alive(w) {
 }
 
 // ---------- 运行中窗口图标与系统状态轮询 ----------
-async function iconForExe(exePath, displayName = '') {
-  if (!exePath && !displayName) return '';
-  const key = 'exe|' + (exePath || '').toLowerCase() + '|' + displayName;
-  if (iconCache.has(key)) return iconCache.get(key);
-  // 优先复用 DATA_DIR/icons 下已生成的高清侧车图标（解决 FlClash / CC Switch 等 PNG 压缩大图标 exe 变白框的问题）
-  const base = exePath ? path.basename(exePath, path.extname(exePath)) : '';
-  const safeBase = base ? base.toLowerCase().replace(/[^a-z0-9._-]/g, '_') : '';
-  const names = [displayName, base, safeBase ? `tray_${safeBase}` : ''].filter(Boolean);
-  for (const n of names) {
-    const sUrl = readSidecarIcon(path.join(ICON_DIR, n + '.png'));
-    if (sUrl) {
-      iconCache.set(key, sUrl);
-      return sUrl;
-    }
-  }
-  // 本机现场提取（新装的电脑没有 icons 目录，这是高清图标的主要来源）
-  if (exePath && fs.existsSync(exePath)) {
-    requestIconExtraction(exePath, path.join(ICON_DIR, (safeBase || 'app') + '.png'));
-  }
-  let url = '';
-  try {
-    if (exePath && fs.existsSync(exePath)) {
-      url = (await app.getFileIcon(exePath, { size: 'large' })).toDataURL();
-    }
-  } catch {}
-  iconCache.set(key, url);
-  return url;
-}
-
 const EXE_KEY_ALIASES = {
   steamwebhelper: 'steam',
   wechat: 'weixin',
@@ -1655,15 +1482,7 @@ function scanTrayAppsAsync() {
           const enriched = await Promise.all(
             list.map(async (it) => {
               const name = TRAY_FRIENDLY_NAMES[it.base] || (it.tip ? it.tip.slice(0, 10) : it.base);
-              let icon = '';
-              const sidecarByName = path.join(iconDir, name + '.png');
-              const sidecarByBase = path.join(iconDir, it.base + '.png');
-              const chosen = [sidecarByName, sidecarByBase, it.iconFile].find((p) => p && fs.existsSync(p));
-              if (chosen) {
-                const img = nativeImage.createFromPath(chosen);
-                if (!img.isEmpty()) icon = img.resize({ width: 64, height: 64, quality: 'best' }).toDataURL();
-              }
-              if (!icon) icon = await iconForExe(it.path, name);
+              const icon = readIcon(it.iconFile) || await iconForExe(it.path, name);
               return { ...it, name, icon };
             })
           );
@@ -2529,8 +2348,6 @@ app.whenReady().then(async () => {
     updates.start();
     setTimeout(() => scanTrayAppsAsync(), 400);
     trayWarmTimer = setInterval(() => { if (!trayVisible) scanTrayAppsAsync(); }, 15000);
-    // 新装电脑的 icons 目录是空的，后台先把固定图标提取成侧车，避免显示成默认图标
-    setTimeout(() => { warmPinIcons().catch(() => {}); }, 1500);
   }
   screen.on('display-metrics-changed', relayoutHandle);
   screen.on('display-added', relayoutHandle);

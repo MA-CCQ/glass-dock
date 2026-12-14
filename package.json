@@ -1,7 +1,7 @@
 {
   "name": "glass-dock",
   "productName": "Glass Dock",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "author": "BBin",
   "description": "Liquid Glass desktop shell: top capsule status bar + magnifier Dock",

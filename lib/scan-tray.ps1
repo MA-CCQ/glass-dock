@@ -72,7 +72,11 @@ if ($IconDir -and -not (Test-Path $IconDir)) {
 
 function Ensure-TrayIcon([string]$base, [string]$exePath) {
   if (-not $IconDir -or -not $exePath) { return '' }
-  $safe = ($base -replace '[^a-zA-Z0-9._-]', '_')
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $key = [Text.Encoding]::UTF8.GetBytes($exePath.ToLowerInvariant())
+    $safe = [BitConverter]::ToString($sha.ComputeHash($key)).Replace('-', '').ToLowerInvariant()
+  } finally { $sha.Dispose() }
   $outPng = Join-Path $IconDir ("tray_" + $safe + ".png")
   # 已缓存直接命中，跳过 C# 编译，耗时 0ms
   if (Test-Path $outPng) { return $outPng }
