@@ -1,12 +1,80 @@
 {
   "name": "glass-dock",
   "productName": "Glass Dock",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "author": "BBin",
   "description": "Liquid Glass desktop shell: top capsule status bar + magnifier Dock",
   "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1"
+  },
   "dependencies": {
     "koffi": "^3.4.1"
+  },
+  "build": {
+    "appId": "com.bbing.glassdock",
+    "productName": "Glass Dock",
+    "asar": false,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "renderer/**/*",
+      "lib/**/*",
+      "tools/**/*",
+      "启动 Glass Dock.vbs",
+      "双击配置高权限自启.bat",
+      "使用说明.txt"
+    ],
+    "extraResources": [
+      {
+        "from": "tools/setup-elevated-task.ps1",
+        "to": "setup-elevated-task.ps1"
+      },
+      {
+        "from": "使用说明.txt",
+        "to": "使用说明.txt"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Glass-Dock-${version}-${arch}-setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Glass Dock",
+      "include": "build/installer.nsh",
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "Glass-Dock-${version}-portable.${ext}"
+    }
   }
 }

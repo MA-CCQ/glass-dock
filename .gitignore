@@ -1,0 +1,12 @@
+node_modules/
+dist/
+_bak/
+*.bak*
+*.log
+*.tmp
+.env*
+*.pem
+*.pfx
+*.key
+.DS_Store
+Thumbs.db

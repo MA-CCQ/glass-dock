@@ -3,9 +3,11 @@ const clockTextEl = document.getElementById('clockText');
 const dateTextEl = document.getElementById('dateText');
 const imeBadgeEl = document.getElementById('imeBadge');
 const cpuStatEl = document.getElementById('cpuStat');
+const memStatEl = document.getElementById('memStat');
 const batGroupEl = document.getElementById('batGroup');
 const batFillEl = document.getElementById('batFill');
 const batTextEl = document.getElementById('batText');
+const btnQuick = document.getElementById('btnQuick');
 const btnTaskbar = document.getElementById('btnTaskbar');
 const btnDock = document.getElementById('btnDock');
 const btnTray = document.getElementById('btnTray');
@@ -69,7 +71,7 @@ document.getElementById('btnNext').addEventListener('click', () => window.topbar
 document.getElementById('btnStart').addEventListener('click', () => window.topbar.action('openStartMenu'));
 btnDock.addEventListener('click', () => window.topbar.action('toggleDock'));
 btnTray.addEventListener('click', () => window.topbar.action('openTrayOverflow'));
-document.getElementById('btnQuick').addEventListener('click', () => window.topbar.action('openQuickSettings'));
+btnQuick.addEventListener('click', () => window.topbar.action('openQuickSettings'));
 batGroupEl.addEventListener('click', () => window.topbar.action('openQuickSettings'));
 btnTaskbar.addEventListener('click', () => window.topbar.action('toggleNativeTaskbar'));
 
@@ -106,12 +108,28 @@ pillIsland.addEventListener('contextmenu', (e) => {
   window.topbar.context({ x: Math.round(e.clientX), y: Math.round(e.clientY) });
 });
 
+// 点击内存占用 → 唤起任务管理器（内存控制面板）
+if (memStatEl) {
+  memStatEl.addEventListener('click', () => window.topbar.action('openTaskManager'));
+}
+
 // 接收主进程实时状态
 function applyStatus(data) {
   if (!data) return;
   if (data.ime) imeBadgeEl.textContent = data.ime;
   if (data.cpuMem && cpuStatEl) {
     cpuStatEl.textContent = `CPU ${data.cpuMem.cpu}%`;
+    const mem = data.cpuMem.mem;
+    if (memStatEl) {
+      memStatEl.textContent = `内存 ${mem}%`;
+      if (data.cpuMem.memUsed && data.cpuMem.memTotal) {
+        const gb = (n) => (n / 1024 / 1024 / 1024).toFixed(1);
+        memStatEl.title = `内存 ${gb(data.cpuMem.memUsed)} / ${gb(data.cpuMem.memTotal)} GB（点击打开任务管理器）`;
+      }
+      // 只在偏高时着色：75% 起提示，90% 起告警
+      memStatEl.classList.toggle('warn', mem >= 75 && mem < 90);
+      memStatEl.classList.toggle('crit', mem >= 90);
+    }
   }
   if (data.battery) {
     if (data.battery.hasBattery) {
@@ -124,6 +142,19 @@ function applyStatus(data) {
     } else {
       batGroupEl.classList.add('hidden');
     }
+  }
+  if (typeof data.online === 'boolean' || typeof data.netKind === 'string') {
+    let kind = 'wifi';
+    if (data.online === false) kind = 'none';
+    else if (data.netKind === 'ethernet') kind = 'ethernet';
+    else if (data.netKind === 'none') kind = 'none';
+    btnQuick.dataset.net = kind;
+    btnQuick.title = kind === 'none'
+      ? '网络未连接（点击打开快捷设置）'
+      : kind === 'ethernet'
+        ? '有线网络 · 蓝牙 / 快捷设置 (Win+A)'
+        : 'Wi-Fi / 蓝牙 / 快捷设置 (Win+A)';
+    btnQuick.setAttribute('aria-label', kind === 'none' ? '网络未连接' : kind === 'ethernet' ? '有线网络' : 'Wi-Fi');
   }
   if (typeof data.nativeTaskbarHidden === 'boolean') {
     btnTaskbar.classList.toggle('is-hidden', data.nativeTaskbarHidden);

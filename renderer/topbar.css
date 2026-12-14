@@ -160,6 +160,16 @@ html, body {
   flex-shrink: 0;
 }
 
+/* 网络图标：有线 / 无线 / 断开 三态切换 */
+#btnQuick .net-lan,
+#btnQuick .net-off { display: none; }
+#btnQuick[data-net="ethernet"] .net-wifi { display: none; }
+#btnQuick[data-net="ethernet"] .net-lan { display: block; }
+#btnQuick[data-net="none"] { opacity: 0.52; }
+#btnQuick[data-net="none"] .net-wifi,
+#btnQuick[data-net="none"] .net-lan { display: none; }
+#btnQuick[data-net="none"] .net-off { display: block; }
+
 .icon-btn {
   width: 26px;
   height: 26px;
@@ -403,6 +413,30 @@ html, body {
   font-variant-numeric: tabular-nums;
   padding: 0 2px;
 }
+
+/* 内存占用：与 CPU 同款排版，做成按钮以便点击打开任务管理器 */
+.mem-stat {
+  font-family: inherit;
+  line-height: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.mem-stat:hover {
+  color: var(--fg);
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.mem-stat:active {
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+/* 占用偏高时给出颜色提示，但不喧宾夺主 */
+.mem-stat.warn { color: #ffcf7a; }
+.mem-stat.crit { color: #ff9a8f; }
 
 @media (prefers-reduced-motion: reduce) {
   .eq-bars span { animation: none; transform: scaleY(0.75); }

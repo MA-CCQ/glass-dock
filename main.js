@@ -1,5 +1,5 @@
 // Glass Dock —— 液态玻璃桌面壳（顶部三段胶囊状态栏 + 底部全功能放大镜 Dock）
-const { app, BrowserWindow, screen, ipcMain, shell, Menu, globalShortcut, dialog, nativeImage, nativeTheme } = require('electron');
+const { app, BrowserWindow, screen, ipcMain, shell, Menu, globalShortcut, dialog, nativeImage, nativeTheme, net } = require('electron');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -89,6 +89,7 @@ let topbarStatus = {
   fg: lastFgApp,
   ime: '中',
   cpuMem: { cpu: 0, mem: 0 },
+  online: true,
   battery: { hasBattery: false, percent: 100, charging: false },
   nativeTaskbarHidden: false,
   dockVisible: false,
@@ -290,6 +291,104 @@ function initDefaultPins() {
 
 // ---------- 图标 ----------
 const iconCache = new Map();
+// 侧车图标（DATA_DIR/icons/*.png）。换一台电脑安装时这个目录是空的、包里也不带图标，
+// 所以图标缺失时要在本机现场从 exe / 快捷方式提取一次，之后走缓存 —— 否则只能退回
+// Shell 的通用图标，看起来就像「全变成默认图标了」。
+const ICON_DIR = path.join(DATA_DIR, 'icons');
+const iconFailed = new Set();   // 提取失败过的源文件，不再重复尝试
+let iconScriptPath = null;      // null=未复制过，''=复制失败，非空=可用脚本路径
+let iconJobs = 0;
+const iconQueue = [];
+
+function readSidecarIcon(p) {
+  try {
+    if (!fs.existsSync(p)) return '';
+    const img = nativeImage.createFromPath(p);
+    if (img.isEmpty()) return '';
+    return img.resize({ width: 64, height: 64, quality: 'best' }).toDataURL();
+  } catch {
+    return '';
+  }
+}
+
+// PowerShell 无法直接执行 asar 内的脚本，先把提取脚本复制到用户数据目录
+function iconExtractScript() {
+  if (iconScriptPath !== null) return iconScriptPath;
+  const dst = path.join(DATA_DIR, 'tools', 'extract-icon.ps1');
+  try {
+    if (!fs.existsSync(dst)) {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(path.join(__dirname, 'tools', 'extract-icon.ps1'), dst);
+    }
+    iconScriptPath = fs.existsSync(dst) ? dst : '';
+  } catch (e) {
+    log('icon script copy failed', e.message);
+    iconScriptPath = '';
+  }
+  return iconScriptPath;
+}
+
+function pumpIconQueue() {
+  while (iconJobs < 2 && iconQueue.length) {
+    const job = iconQueue.shift();
+    const script = iconExtractScript();
+    if (!script) { job.resolve(false); continue; }
+    iconJobs++;
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      iconJobs--;
+      job.resolve(ok && fs.existsSync(job.dst));
+      pumpIconQueue();
+    };
+    try {
+      const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-File', script, '-Path', job.src, '-Out', job.dst, '-Size', '256'], { windowsHide: true, stdio: 'ignore' });
+      child.on('error', () => done(false));
+      child.on('exit', (code) => done(code === 0));
+      setTimeout(() => { try { child.kill(); } catch {} done(false); }, 20000);
+    } catch {
+      done(false);
+    }
+  }
+}
+
+function extractIconSidecar(src, dst) {
+  return new Promise((resolve) => {
+    try { fs.mkdirSync(path.dirname(dst), { recursive: true }); } catch {}
+    iconQueue.push({ src, dst, resolve });
+    pumpIconQueue();
+  });
+}
+
+// 后台提取，不阻塞首屏：先返回能拿到的图标，提取完清缓存让面板整体刷新一次
+const iconPending = new Set();
+function requestIconExtraction(src, dst) {
+  if (iconPending.has(src) || iconFailed.has(src)) return;
+  iconPending.add(src);
+  extractIconSidecar(src, dst).then((ok) => {
+    iconPending.delete(src);
+    if (ok) {
+      iconCache.clear();
+      scheduleRefresh();
+    } else {
+      iconFailed.add(src);
+    }
+  });
+}
+
+// 启动后静默预热常用应用图标：新安装的电脑 icons 目录是空的，
+// 这里提前提取好，第一次打开面板就是高清图标，不会先闪一下默认图标。
+async function warmPinIcons() {
+  const pins = config.pins.filter((p) => fs.existsSync(p.path));
+  for (const p of pins) {
+    try {
+      await iconFor({ name: p.name, path: p.path, kind: p.kind, mtime: p.mtime });
+    } catch {}
+  }
+  scheduleRefresh();
+}
 async function iconFor(item) {
   if (item.kind === 'folder') return ''; // 文件夹用界面里自绘的玻璃文件夹图标
   const key = item.path + '|' + (item.mtime || 0);
@@ -304,13 +403,10 @@ async function iconFor(item) {
     path.join(DATA_DIR, 'icons', `tray_${safeBase}.png`),
   ].filter(Boolean);
   for (const sidecar of sidecarCandidates) {
-    if (fs.existsSync(sidecar)) {
-      const sImg = nativeImage.createFromPath(sidecar);
-      if (!sImg.isEmpty()) {
-        const sUrl = sImg.resize({ width: 64, height: 64, quality: 'best' }).toDataURL();
-        iconCache.set(key, sUrl);
-        return sUrl;
-      }
+    const sUrl = readSidecarIcon(sidecar);
+    if (sUrl) {
+      iconCache.set(key, sUrl);
+      return sUrl;
     }
   }
   const candidates = [];
@@ -322,6 +418,9 @@ async function iconFor(item) {
     } catch {}
   }
   candidates.push(item.path);
+  // 本机现场提取（新装的电脑没有 icons 目录，这是高清图标的主要来源）
+  const iconSrc = candidates.find((c) => /\.(exe|ico|lnk)$/i.test(c)) || '';
+  if (iconSrc) requestIconExtraction(iconSrc, path.join(ICON_DIR, safeBase + '.png'));
   let url = '';
   for (const src of candidates) {
     try {
@@ -406,15 +505,15 @@ async function iconForExe(exePath, displayName = '') {
   const safeBase = base ? base.toLowerCase().replace(/[^a-z0-9._-]/g, '_') : '';
   const names = [displayName, base, safeBase ? `tray_${safeBase}` : ''].filter(Boolean);
   for (const n of names) {
-    const sidecar = path.join(DATA_DIR, 'icons', n + '.png');
-    if (fs.existsSync(sidecar)) {
-      const sImg = nativeImage.createFromPath(sidecar);
-      if (!sImg.isEmpty()) {
-        const sUrl = sImg.resize({ width: 64, height: 64, quality: 'best' }).toDataURL();
-        iconCache.set(key, sUrl);
-        return sUrl;
-      }
+    const sUrl = readSidecarIcon(path.join(ICON_DIR, n + '.png'));
+    if (sUrl) {
+      iconCache.set(key, sUrl);
+      return sUrl;
     }
+  }
+  // 本机现场提取（新装的电脑没有 icons 目录，这是高清图标的主要来源）
+  if (exePath && fs.existsSync(exePath)) {
+    requestIconExtraction(exePath, path.join(ICON_DIR, (safeBase || 'app') + '.png'));
   }
   let url = '';
   try {
@@ -521,6 +620,29 @@ function splitRunningWindows(wins) {
 }
 
 let shellTickCount = 0;
+
+// 网络连通性：Chromium 在 Windows 上走 NLM 的 IsConnectedToInternet 判定，
+// 所以「Wi-Fi 连着但上不了网」也会返回 false，和系统托盘的断网观念一致
+function isNetworkOnline() {
+  try {
+    return net.isOnline();
+  } catch {
+    return true;
+  }
+}
+
+// 网络状态：是否联网 + 联网方式（有线/无线），供顶栏切换网络图标
+function networkState() {
+  if (!isNetworkOnline()) return { online: false, netKind: 'none' };
+  let kind = 'wifi';
+  try {
+    kind = win32.getNetworkKind();
+  } catch {
+    kind = 'wifi';
+  }
+  return { online: true, netKind: kind === 'ethernet' || kind === 'wifi' ? kind : 'none' };
+}
+
 async function pollShellState() {
   shellTickCount++;
   try {
@@ -576,10 +698,13 @@ async function pollShellState() {
   })();
 
   const fallbackTitle = !mediaState.title ? win32.getMusicPlayerTitle() : '';
+  const netState = networkState();
   topbarStatus = {
     fg: lastFgApp,
     ime: win32.getInputMethod(),
     cpuMem,
+    online: netState.online,
+    netKind: netState.netKind,
     battery: win32.getBatteryStatus(),
     nativeTaskbarHidden: win32.isNativeTaskbarHidden(),
     dockVisible: visible,
@@ -1701,6 +1826,26 @@ function runAppCommand(exePath, args, onFail = null) {
   }
 }
 
+// 打开任务管理器（内存控制面板）：已在运行就直接切到前台，不再重复拉起
+function openTaskManager() {
+  try {
+    if (win32.focusProcessWindow(0, 'taskmgr', true)) {
+      log('taskmgr focus');
+      return;
+    }
+  } catch {
+    // 枚举失败时退回直接启动
+  }
+  try {
+    const child = spawn('taskmgr.exe', [], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+    log('taskmgr spawn');
+  } catch (e) {
+    log('taskmgr spawn error', e.message);
+  }
+}
+
 // 针对微信等「关闭到托盘后再次启动会弹出登录窗」的应用：若后台进程已在运行，优先通过原生托盘回调唤醒主窗口
 function resolveShortcutExeKey(targetPath) {
   if (!targetPath) return '';
@@ -2240,6 +2385,10 @@ ipcMain.on('topbar-action', (_e, name) => {
     applyNativeTaskbarSetting(!win32.isNativeTaskbarHidden());
     return;
   }
+  if (name === 'openTaskManager') {
+    openTaskManager();
+    return;
+  }
   if (name === 'openTrayOverflow') {
     toggleTrayPopup();
     return;
@@ -2274,12 +2423,9 @@ ipcMain.on('tray-action', (_e, name) => {
   hideTrayPopup();
   if (name === 'openBluetooth') {
     shell.openExternal('ms-settings:bluetooth').catch(() => {});
-  } else if (name === 'openNativeTray') {
-    win32.openSystemTrayOverflow();
   }
 });
-// 托盘浮窗里某个应用的右键菜单：优先让应用弹出它自己的原生托盘菜单，
-// 应用不响应（没有托盘回调宿主 / 不处理上下文菜单）时再回落到我们自己的菜单。
+// 托盘浮窗里某个应用的右键菜单：统一用我们自绘的菜单（打开 / 应用功能命令 / 位置 / 强制退出）
 function buildTrayContextMenu(it, info) {
   trayMenuOpen = true;
   const hasPath = Boolean(it.path && fs.existsSync(it.path));
@@ -2296,21 +2442,6 @@ function buildTrayContextMenu(it, info) {
       ]
     : [];
   const menu = Menu.buildFromTemplate([
-    {
-      label: '显示程序原始托盘菜单',
-      click: () => {
-        hideTrayPopup();
-        const before = win32.snapshotVisibleWindows(it.pid);
-        const delivered = win32.showNativeTrayMenu(it.pid, it.base);
-        log('tray native menu', it.name, it.base, delivered);
-        if (!delivered) return;
-        setTimeout(() => {
-          // 应用是否真的弹出了菜单（用于日志排查，个别应用不响应回调）
-          log('tray native menu shown', it.name, win32.hasNewVisibleWindow(it.pid, before));
-        }, 420);
-      },
-    },
-    { type: 'separator' },
     { label: `打开「${it.name}」`, click: () => activateTrayApp(it) },
     ...(appCmds.length ? [{ type: 'separator' }, ...appCmds.map((cmd) => ({
       label: cmd.label,
@@ -2322,14 +2453,6 @@ function buildTrayContextMenu(it, info) {
     }))] : []),
     ...(mediaItems.length ? [{ type: 'separator' }, ...mediaItems] : []),
     ...(hasPath ? [{ label: '打开所在位置', click: () => { hideTrayPopup(); shell.showItemInFolder(it.path); } }] : []),
-    { type: 'separator' },
-    {
-      label: '在系统托盘中显示（可右键图标查看原始菜单）',
-      click: () => {
-        hideTrayPopup();
-        setTimeout(() => win32.openSystemTrayOverflow(), 200);
-      },
-    },
     { type: 'separator' },
     {
       label: `强制退出「${it.name}」进程`,
@@ -2360,7 +2483,7 @@ function buildTrayContextMenu(it, info) {
 ipcMain.on('tray-context', (_e, info) => {
   const it = info && info.item;
   if (!it || !alive(trayWin)) return;
-  // 右键一律先弹出我们自己的菜单（行为可预期）；想要应用原版菜单再点菜单里的对应项
+  // 右键一律弹出我们自己的菜单（行为可预期，也不再提供「跳去系统托盘点原版菜单」的入口）
   buildTrayContextMenu(it, info);
 });
 
@@ -2392,6 +2515,8 @@ app.whenReady().then(async () => {
   if (!IS_SELFTEST) {
     setTimeout(() => scanTrayAppsAsync(), 400);
     trayWarmTimer = setInterval(() => { if (!trayVisible) scanTrayAppsAsync(); }, 15000);
+    // 新装电脑的 icons 目录是空的，后台先把固定图标提取成侧车，避免显示成默认图标
+    setTimeout(() => { warmPinIcons().catch(() => {}); }, 1500);
   }
   screen.on('display-metrics-changed', relayoutHandle);
   screen.on('display-added', relayoutHandle);

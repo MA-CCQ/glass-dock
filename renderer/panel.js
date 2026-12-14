@@ -248,22 +248,17 @@ const loupe = {
       this.raf = 0;
       if (!this.active) return;
 
-      // 临界阻尼偏弹性的液态弹簧参数
-      const stiffness = 0.24;
-      const damping = 0.74;
+      // 过阻尼收敛：无回弹、无拉伸形变，移动像被手轻轻推到位
+      const stiffness = 0.34;
+      const damping = 0.42;
       this.vx = (this.vx + (this.tx - this.cx) * stiffness) * damping;
       this.vy = (this.vy + (this.ty - this.cy) * stiffness) * damping;
       this.cx += this.vx;
       this.cy += this.vy;
 
-      // 速度驱动液滴弹性形变（横向滑移时微微拉长、变扁）
-      const speedX = Math.abs(this.vx);
-      const stretch = Math.min(0.03, speedX * 0.003);
       const pressBoost = this.pressed ? 1.05 : 1.0;
-      const sx = pressBoost * (1 + stretch);
-      const sy = pressBoost * (1 - stretch * 0.52);
 
-      this.applyTransform(this.cx, this.cy, sx, sy);
+      this.applyTransform(this.cx, this.cy, pressBoost, pressBoost);
 
       const settled =
         Math.abs(this.tx - this.cx) < 0.15 &&
