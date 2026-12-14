@@ -1,0 +1,75 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { newer, createUpdateChecker, repo } = require('../lib/updates');
+const url = `https://github.com/${repo}/releases/tag/v1.10.0`;
+
+function fixture(options = {}) {
+  const dialogs = [], links = [], calls = [];
+  let saved;
+  const checker = createUpdateChecker({ version: '1.2.0', enabled: () => true,
+    fetch: async endpoint => { calls.push(endpoint); return { ok: true, url }; },
+    previous: () => saved, remember: tag => { saved = tag; },
+    show: async msg => { dialogs.push(msg); return { response: 0 }; },
+    open: async link => links.push(link), ...options });
+  return { ...checker, dialogs, links, calls };
+}
+
+test('numeric stable versions only', () => {
+  for (const tag of ['v1.10.0','v1.2.1','v2.0.0']) assert.ok(newer(tag,'1.2.0'));
+  for (const tag of ['v1.2.0','v1.0.5','v2.1.0-beta','v2.0.1/path','v01.3.0']) assert.ok(!newer(tag,'1.2.0'));
+});
+test('concurrent checks share a request, manual checks bypass the remembered release', async () => {
+  const x = fixture();
+  await Promise.all([x.check(), x.check(true)]);
+  assert.equal(x.calls.length, 1);
+  await x.check();
+  assert.deepEqual(x.links, [url]);
+  await x.check(true);
+  assert.deepEqual(x.links, [url, url]);
+});
+test('full screen or automatic checks disabled', async () => {
+  const x = fixture({ enabled: () => false });
+  await x.check();
+  assert.equal(x.calls.length, 0);
+  await x.check(true);
+  assert.equal(x.dialogs.length, 1);
+});
+test('offline error silently ignored except on manual checks', async () => {
+  const x = fixture({ fetch: async () => { throw Error('offline'); } });
+  await x.check();
+  assert.equal(x.dialogs.length, 0);
+  await x.check(true);
+  assert.equal(x.dialogs[0].type,'warning');
+});
+test('fallback ignores external URLs and uses only verified stable tags', async () => {
+  for (const data of [{draft:true}, {prerelease:true}, {tag_name:'v2.0.0/redirect'}, {}]) {
+    const x = fixture({ fetch: async () => ({ ok: true, url: 'https://example.org',
+      json: async () => ({ tag_name: 'v1.10.0', html_url: 'https://example.org', ...data }) }) });
+    await x.check();
+    assert.deepEqual(x.links, Object.keys(data).length ? [] : [url]);
+  }
+});
+test('skip is remembered, later is not', async () => {
+  for (const response of [1, 2]) {
+    let count = 0;
+    const x = fixture({ show: async () => { count++; return { response }; } });
+    await x.check();
+    await x.check();
+    assert.equal(count, response === 1 ? 2 : 1);
+    assert.equal(x.links.length, 0);
+  }
+});
+test('no automatic dialog when already current, user gets manual feedback', async () => {
+  const x = fixture({ version: '1.10.0' });
+  await x.check();
+  assert.equal(x.dialogs.length, 0);
+  await x.check(true);
+  assert.match(x.dialogs[0].message, /暂无更新/);
+});
+test('shutdown suppresses pending dialogs', async () => {
+  const x = fixture();
+  const p = x.check(true);
+  x.stop();
+  await p;
+  assert.equal(x.dialogs.length, 0);
+});

@@ -1,19 +1,14 @@
-# 一键打包：调用同级的 glass-dock-build 工具目录里的 electron-builder
 $ErrorActionPreference = 'Stop'
-$project = Split-Path -Parent $PSCommandPath
-$toolsDir = Join-Path (Split-Path -Parent $project) 'glass-dock-build'
-$builder = Join-Path $toolsDir 'node_modules\.bin\electron-builder.cmd'
-if (-not (Test-Path $builder)) {
-  Write-Host "未找到 electron-builder，请先在 $toolsDir 执行 npm install" -ForegroundColor Red
-  exit 1
+Set-Location -LiteralPath $PSScriptRoot
+$version = (Get-Content package.json -Raw -Encoding UTF8 | ConvertFrom-Json).version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a stable version' }
+$builder = '..\glass-dock-build\node_modules\.bin\electron-builder.cmd'
+$builderInfo = '..\glass-dock-build\node_modules\electron-builder\package.json'
+$buildArgs = @('--projectDir', $PSScriptRoot, '--win', 'nsis', 'portable', '--x64', '--publish', 'never', "--config.directories.output=dist/$version")
+if ((Test-Path $builder) -and (Test-Path $builderInfo) -and (Get-Content $builderInfo -Raw | ConvertFrom-Json).version -eq '26.18.0') {
+  & $builder @buildArgs
+} else {
+  npx.cmd --yes --package=electron-builder@26.18.0 electron-builder @buildArgs
 }
-# 国内网络：用 npmmirror 的 electron / builder 二进制镜像
-$env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
-$env:ELECTRON_BUILDER_BINARIES_MIRROR = 'https://npmmirror.com/mirrors/electron-builder-binaries/'
-Push-Location $project
-try {
-  & $builder --projectDir $project --win nsis portable
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-} finally { Pop-Location }
-Write-Host ""
-Write-Host "打包完成，产物在 $project\dist" -ForegroundColor Green
+if ($LASTEXITCODE -ne 0) { throw 'Builder failed' }
+& "$PSScriptRoot\package-dist.ps1"

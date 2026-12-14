@@ -4,6 +4,7 @@ const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const win32 = require('./lib/win32-shell');
+const { createUpdateChecker } = require('./lib/updates');
 
 // 统一用户数据目录：安装版默认会变成 %APPDATA%\Glass Dock，这里固定为 glass-dock，
 // 保证已经固定的图标、配置、托盘图标缓存在安装后依然保留
@@ -26,6 +27,7 @@ const DEFAULT_PINS = ['飞书', '腾讯会议', '百度网盘', 'Steam', '雷神
 const DEFAULT_CONFIG = {
   pins: [],
   initialized: false,
+  checkUpdates: true,
   shortcut: 'Alt+Q', // 全局快捷键呼出/收起
   hotZoneWidth: 320, // 底部感应区宽度
   dwellMs: 200, // 鼠标停留多久后展开
@@ -52,6 +54,13 @@ const HANDLE_H = 12;
 const TOPBAR_H = 68; // 6px 上边距 + 36px 灵动岛 + 26px 外阴影留白
 
 let config = loadConfig();
+const updates = createUpdateChecker({
+  version: app.getVersion(), fetch: (...args) => net.fetch(...args),
+  show: options => dialog.showMessageBox(options), open: url => shell.openExternal(url),
+  enabled: () => config.checkUpdates && !isForegroundFullscreen(),
+  previous: () => config.lastUpdatePrompt,
+  remember: tag => { config.lastUpdatePrompt = tag; saveConfig(); },
+});
 // 调试日志（仅 --selftest / --trace-log 时写入）
 const DEBUG = process.argv.includes('--selftest') || process.argv.includes('--trace-log');
 function log(...a) {
@@ -2218,6 +2227,10 @@ function bgMenu() {
     { label: '开机自动启动（管理员权限，免 UAC 弹窗）', click: () => setupElevatedAutostart() },
     { label: '显示公共桌面的图标', type: 'checkbox', checked: config.includePublicDesktop, click: (m) => { config.includePublicDesktop = m.checked; saveConfig(); refresh(); } },
     { type: 'separator' },
+    { label: `检查更新…（当前 v${app.getVersion()}）`, click: () => updates.check(true) },
+    { label: '自动检查更新', type: 'checkbox', checked: Boolean(config.checkUpdates),
+      click: m => { config.checkUpdates = m.checked; saveConfig(); } },
+    { type: 'separator' },
     { label: '退出 Glass Dock（恢复原生任务栏）', click: () => app.quit() },
   ];
 }
@@ -2513,6 +2526,7 @@ app.whenReady().then(async () => {
   startMediaWatcher();
   // 启动后立即预热后台托盘缓存，之后每 15 秒静默更新，确保点 ⌃ 零延迟秒开
   if (!IS_SELFTEST) {
+    updates.start();
     setTimeout(() => scanTrayAppsAsync(), 400);
     trayWarmTimer = setInterval(() => { if (!trayVisible) scanTrayAppsAsync(); }, 15000);
     // 新装电脑的 icons 目录是空的，后台先把固定图标提取成侧车，避免显示成默认图标
@@ -2663,6 +2677,7 @@ function restoreNativeTaskbarOnExit() {
 
 app.on('second-instance', () => showPanel(true));
 app.on('before-quit', () => {
+  updates.stop();
   clearInterval(pollTimer);
   clearInterval(shellTimer);
   clearInterval(topbarBgTimer);

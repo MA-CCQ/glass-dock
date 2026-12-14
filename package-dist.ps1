@@ -1,22 +1,19 @@
-﻿# Build the share package: installer + portable + guide + checksums -> one ZIP
 $ErrorActionPreference = 'Stop'
-$project = Split-Path -Parent $PSCommandPath
-$dist = Join-Path $project 'dist'
-$stage = Join-Path $dist 'Glass-Dock-1.0.0-Share'
-New-Item -ItemType Directory -Force -Path $stage | Out-Null
-$files = @('Glass-Dock-1.0.0-x64-setup.exe', 'Glass-Dock-1.0.0-portable.exe')
-foreach ($f in $files) {
-  $src = Join-Path $dist $f
-  if (Test-Path $src) { Copy-Item $src $stage -Force }
+Import-Module Microsoft.PowerShell.Utility, Microsoft.PowerShell.Archive -ErrorAction Stop
+$version = (Get-Content "$PSScriptRoot\package.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a stable version' }
+$dist = Join-Path $PSScriptRoot "dist\$version"
+$appDir = Join-Path $dist 'win-unpacked\resources\app'
+if ((Get-Content "$appDir\package.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version -ne $version) { throw 'Packaged version mismatch' }
+foreach ($file in @('main.js','lib\updates.js','tools\extract-icon.ps1','renderer\panel.html','renderer\topbar.js')) {
+  if ((Get-FileHash "$appDir\$file").Hash -ne (Get-FileHash "$PSScriptRoot\$file").Hash) { throw "Package mismatch: $file" }
 }
-Copy-Item (Join-Path $project '使用说明.txt') $stage -Force
-$lines = @('Glass Dock 1.0.0 share package - SHA256', '')
-foreach ($f in $files) {
-  $src = Join-Path $dist $f
-  if (Test-Path $src) { $h = (Get-FileHash $src -Algorithm SHA256).Hash; $lines += ('{0}  {1}' -f $h, $f) }
-}
-$lines | Set-Content -Path (Join-Path $stage 'checksum.txt') -Encoding UTF8
-$zip = Join-Path $dist 'Glass-Dock-1.0.0-Share.zip'
-if (Test-Path $zip) { Remove-Item $zip -Force }
-Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
-Get-ChildItem $dist -File | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}} | Format-Table -AutoSize | Out-String
+if (Get-ChildItem $appDir -Recurse -Filter '*.bak*') { throw 'Backup in package' }
+$files = @("$dist\Glass-Dock-$version-x64-setup.exe", "$dist\Glass-Dock-$version-portable.exe")
+$sums = "$dist\SHA256SUMS.txt"
+$files | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash, (Split-Path $_ -Leaf) } | Set-Content -LiteralPath $sums -Encoding ASCII
+$guide = Join-Path $PSScriptRoot (Get-Content "$PSScriptRoot\package.json" -Raw -Encoding UTF8 | ConvertFrom-Json).build.extraResources[1].from
+$zip = "$dist\Glass-Dock-$version-Share.zip"
+Compress-Archive -LiteralPath ($files + @($sums, $guide)) -DestinationPath $zip -CompressionLevel NoCompression -Force
+'{0}  {1}' -f (Get-FileHash $zip).Hash, (Split-Path $zip -Leaf) | Add-Content -LiteralPath $sums -Encoding ASCII
+Get-Content $sums

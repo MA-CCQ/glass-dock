@@ -1,14 +1,16 @@
 {
   "name": "glass-dock",
   "productName": "Glass Dock",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "author": "BBin",
   "description": "Liquid Glass desktop shell: top capsule status bar + magnifier Dock",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1"
+    "test": "node --test",
+    "dist": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1",
+    "release": "powershell -NoProfile -ExecutionPolicy Bypass -File publish.ps1"
   },
   "devDependencies": {
     "electron": "^45.6.1"
@@ -28,11 +30,10 @@
       "main.js",
       "preload.js",
       "package.json",
-      "renderer/**/*",
-      "lib/**/*",
-      "tools/**/*",
-      "启动 Glass Dock.vbs",
-      "双击配置高权限自启.bat",
+      "renderer/*.{html,css,js}",
+      "lib/*.{js,ps1}",
+      "tools/*.ps1",
+      "!**/*.bak*",
       "使用说明.txt"
     ],
     "extraResources": [
