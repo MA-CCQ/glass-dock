@@ -13,6 +13,7 @@ function render(items = []) {
     const btn = document.createElement('button');
     btn.className = 'item';
     btn.title = it.tip && it.tip !== it.name ? `${it.name}\n${it.tip}` : it.name;
+    btn.title += '\n右键优先打开应用菜单，Shift + 右键打开简版菜单';
     btn.setAttribute('aria-label', it.name);
 
     const iconWrap = document.createElement('div');
@@ -31,11 +32,12 @@ function render(items = []) {
     }
 
     btn.append(iconWrap);
-    btn.addEventListener('click', () => window.trayPopup.activate(it));
+    const item = { base: it.base, pid: it.pid };
+    btn.addEventListener('click', () => window.trayPopup.activate(item));
     btn.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      window.trayPopup.context({ item: it, x: Math.round(e.clientX), y: Math.round(e.clientY) });
+      window.trayPopup.context({ item, simple: e.shiftKey, x: Math.round(e.clientX), y: Math.round(e.clientY) });
     });
     return btn;
   });
@@ -47,6 +49,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 if (window.trayPopup) {
+  document.getElementById('systemTray').onclick = () => window.trayPopup.action('systemTray');
   window.trayPopup.onItems(render);
   window.trayPopup.onVisible((v) => cardEl.classList.toggle('in', Boolean(v)));
   window.trayPopup.onBackdrop((light) => document.body.classList.toggle('on-light', Boolean(light)));

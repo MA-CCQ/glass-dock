@@ -418,6 +418,9 @@ function renderRunning(payload) {
     wins.forEach((w, idx) => {
       const el = runningEl.children[idx];
       if (!el) return;
+      // 从临时图标换成高清图标时，保留原按钮、焦点和放大镜状态。
+      const img = w.icon && el.querySelector('.icon img');
+      if (img && img.getAttribute('src') !== w.icon) img.src = w.icon;
       el._winId = w.id;
       el._winIds = w.ids || [w.id];
       el._windows = w.windows || [];

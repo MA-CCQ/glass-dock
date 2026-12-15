@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>Glass Dock 设置</title>
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <aside>
+    <div class="brand"><span class="logo" aria-hidden="true"></span>Glass Dock</div>
+    <nav aria-label="设置分类">
+      <button data-page="bars" aria-current="page"><i>▤</i>顶部栏与底栏</button>
+      <button data-page="focus"><i>◐</i>专注与快捷键</button>
+      <button data-page="tray"><i>⊞</i>托盘与桌面</button>
+      <button data-page="general"><i>⚙</i>启动与更新</button>
+    </nav>
+    <small id="version"></small>
+  </aside>
+  <main>
+    <section id="bars">
+      <h1>顶部栏与底栏</h1>
+      <div class="group">
+        <label>显示顶部栏<input type="checkbox" id="topbarEnabled"></label>
+        <label>显示层级<select id="topbarLayer"><option value="always">始终置顶</option><option value="normal">窗口后方</option><option value="desktop">仅桌面显示</option></select></label>
+        <label>为顶部栏预留空间<input type="checkbox" id="reserveTopWorkArea"></label>
+        <div id="appRule" class="row" hidden><span id="currentApp"></span><button data-action="excludeCurrent">取消置顶</button></div>
+        <div id="excluded"></div>
+      </div>
+      <p>选择“窗口后方”或“仅桌面显示”后，鼠标碰到屏幕顶部中央可临时呼出。</p>
+      <div class="group">
+        <label>启用底栏<input type="checkbox" id="dockEnabled"></label>
+        <label><span>底栏智能常驻<small>窗口遮挡时自动收起，关闭后触底呼出。</small></span><input type="checkbox" id="dockAlwaysVisible"></label>
+      </div>
+    </section>
+    <section id="focus" hidden>
+      <h1>专注与快捷键</h1>
+      <div class="group">
+        <div class="row"><span>专注模式<small>隐藏两栏，再按快捷键恢复原来的组合。</small></span><button class="primary" data-action="focus">进入专注</button></div>
+        <label><span>长停留临时呼出底栏<small>在屏幕底边中央停留 1.5 秒，移开后收起。</small></span><input type="checkbox" id="focusPeek"></label>
+      </div>
+      <h2>全局快捷键</h2>
+      <div class="group" id="shortcuts"></div>
+      <p id="keyHint"></p>
+    </section>
+    <section id="tray" hidden>
+      <h1>托盘与桌面</h1>
+      <div class="group">
+        <label><span>优先打开应用原菜单<small>无法定位图标时，使用 Glass Dock 简版菜单。</small></span><input type="checkbox" id="preferNativeTray"></label>
+        <label>隐藏 Windows 原生任务栏<input type="checkbox" id="hideNativeTaskbar"></label>
+      </div>
+      <p>按住 Shift 右键可直接打开简版菜单。需要原版图标时，点击后台托盘右上角的“系统托盘”。</p>
+      <h2>桌面文件</h2>
+      <div class="group">
+        <label>显示公共桌面图标<input type="checkbox" id="includePublicDesktop"></label>
+        <div class="row actions"><button data-action="desktop">打开桌面文件夹</button><button data-action="newFolder">新建文件夹</button></div>
+      </div>
+    </section>
+    <section id="general" hidden>
+      <h1>启动与更新</h1>
+      <div class="group">
+        <label>登录时自动启动<input type="checkbox" id="autoStart"></label>
+        <div class="row"><span>管理员自启<small>单独使用 Windows 计划任务，需要系统授权。</small></span><button data-action="elevated">配置…</button></div>
+      </div>
+      <h2>软件更新</h2>
+      <div class="group">
+        <label>自动检查更新<input type="checkbox" id="checkUpdates"></label>
+        <div class="row"><span id="currentVersion"></span><button data-action="update">检查更新</button></div>
+      </div>
+    </section>
+    <p id="notice" role="status"></p>
+  </main>
+  <script src="settings.js"></script>
+</body>
+</html>

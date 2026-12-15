@@ -212,3 +212,15 @@ body {
   font-size: 12px;
   color: var(--fg-dim);
 }
+
+#systemTray {
+  border: none;
+  border-radius: 9px;
+  padding: 3px 8px;
+  background: var(--btn-bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+#systemTray:hover { background: var(--btn-hover); }
+.header .count { margin: 0 auto 0 9px; }

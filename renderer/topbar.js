@@ -164,6 +164,7 @@ function applyStatus(data) {
   }
   if (typeof data.dockVisible === 'boolean') {
     btnDock.classList.toggle('is-open', data.dockVisible);
+    btnDock.title = (data.dockVisible ? '隐藏底栏' : '显示底栏') + (data.dockShortcut ? ` (${data.dockShortcut})` : '');
   }
   if (typeof data.trayVisible === 'boolean' && btnTray) {
     btnTray.classList.toggle('is-open', data.trayVisible);

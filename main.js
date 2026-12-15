@@ -1,5 +1,5 @@
 // Glass Dock —— 液态玻璃桌面壳（顶部三段胶囊状态栏 + 底部全功能放大镜 Dock）
-const { app, BrowserWindow, screen, ipcMain, shell, Menu, globalShortcut, dialog, nativeImage, nativeTheme, net } = require('electron');
+const { app, utilityProcess, BrowserWindow, screen, ipcMain, shell, Menu, globalShortcut, dialog, nativeImage, nativeTheme, net } = require('electron');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -28,7 +28,11 @@ const DEFAULT_CONFIG = {
   pins: [],
   initialized: false,
   checkUpdates: true,
-  shortcut: 'Alt+Q', // 全局快捷键呼出/收起
+  shortcut: 'Alt+Q',
+  topbarShortcut: 'Alt+Shift+Q',
+  focusPeek: false,
+  preferNativeTray: true,
+  bothBarsShortcut: 'Ctrl+Alt+Q',
   hotZoneWidth: 320, // 底部感应区宽度
   dwellMs: 200, // 鼠标停留多久后展开
   includePublicDesktop: true,
@@ -83,6 +87,7 @@ let trayBackdropImg = '';
 let trayMenuOpen = false;
 let visible = false;
 let menuOpen = false;
+let topbarMenuOpen = false;
 let animTimer = null;
 let armed = false; // 光标进过面板才允许自动收起
 let reducedMotion = false;
@@ -111,7 +116,7 @@ let mediaState = { playing: false, title: '', artist: '' };
 let mediaGraceUntil = 0; // 点击播放/暂停后的短暂宽限期，避免音频淡出瞬间图标回弹
 let topbarRects = [];
 let topbarInteractive = false;
-let topbarOnTopState = true;
+let topbarOnTopState = null; // 首次显示也要设置正确的置顶层级
 let topbarPeek = false;
 let topbarPeekLeaveAt = 0;
 let topbarLight = false;
@@ -119,7 +124,19 @@ let topbarBackdropImg = '';
 let shellTimer = null;
 let topbarBgTimer = null;
 let lastDockedAutoHide = false;
-let manualHidden = false;
+let manualHidden = false; // Esc 临时收起，触底可以恢复
+let dockSuppressed = false; // 快捷键隐藏，禁止自动唤起
+let topbarSuppressed = false;
+let barsSnapshot = null;
+let focusPeekStart = 0;
+let focusPeeking = false;
+let settingsWin = null;
+let trayPopupSeq = 0;
+const barShortcuts = [
+  { key: 'shortcut', label: '切换底栏', toggle: toggleDock },
+  { key: 'topbarShortcut', label: '切换顶栏', toggle: toggleTopbar },
+  { key: 'bothBarsShortcut', label: '专注模式', toggle: toggleBothBars },
+];
 let prevOverlapState = false;
 let isOnDesktopNow = false;
 let prevDesktopState = false;
@@ -480,6 +497,7 @@ function networkState() {
 }
 
 async function pollShellState() {
+  if (dockSuppressed && !topbarEnabled() && !focusPeeking) return;
   shellTickCount++;
   try {
     const rawWins = win32.listRunningWindows(process.pid);
@@ -495,7 +513,8 @@ async function pollShellState() {
       JSON.stringify(nextPayload.pinsRunning) +
       '||' +
       nextPayload.unpinned.map((w) => `${w.id}|${w.count}|${w.active ? 1 : 0}|${w.minimized ? 1 : 0}|${w.name}|${w.title}`).join(';;');
-    if (sig !== lastWinSig) {
+    // 高清图标可能晚于窗口到达。直接比较缓存值，避免轮询时把整张 PNG 拼进签名。
+    if (sig !== lastWinSig || nextPayload.unpinned.some((w, i) => w.icon !== windowsPayload.unpinned[i]?.icon)) {
       lastWinSig = sig;
       windowsPayload = nextPayload;
       if (alive(panelWin)) panelWin.webContents.send('windows', windowsPayload);
@@ -525,9 +544,13 @@ async function pollShellState() {
     log('getForegroundApp error', e.message);
   }
 
+  if (topbarEnabled()) refreshTopbarStatus();
+}
+
+function refreshTopbarStatus(force = false) {
   const cpuMem = (() => {
     try {
-      return shellTickCount % 2 === 1 ? win32.getCpuMemUsage() : topbarStatus.cpuMem;
+      return force || shellTickCount % 2 === 1 ? win32.getCpuMemUsage() : topbarStatus.cpuMem;
     } catch {
       return topbarStatus.cpuMem;
     }
@@ -544,6 +567,7 @@ async function pollShellState() {
     battery: win32.getBatteryStatus(),
     nativeTaskbarHidden: win32.isNativeTaskbarHidden(),
     dockVisible: visible,
+    dockShortcut: barShortcuts[0].registered ? config.shortcut : null,
     trayVisible,
     showCenter: config.topbarCenterVisible !== false,
     media: {
@@ -552,12 +576,16 @@ async function pollShellState() {
       artist: mediaState.artist || '',
     },
   };
-  if (alive(topbarWin)) topbarWin.webContents.send('topbar-status', topbarStatus);
+  sendTopbarStatus();
+}
+
+function sendTopbarStatus() {
+  if (topbarEnabled() && alive(topbarWin)) topbarWin.webContents.send('topbar-status', topbarStatus);
 }
 
 // 启动轻量后台媒体监听进程（GSMTC + WASAPI 实时发声检测，父进程退出时自动终止）
 function startMediaWatcher() {
-  if (IS_SELFTEST || mediaProc) return;
+  if (IS_SELFTEST || !topbarEnabled() || mediaProc) return;
   const script = path.join(__dirname, 'lib', 'media-watcher.ps1');
   if (!fs.existsSync(script)) return;
   try {
@@ -567,7 +595,14 @@ function startMediaWatcher() {
       { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
     );
     let buf = '';
-    mediaProc.stdout.on('data', (chunk) => {
+    const watcher = mediaProc;
+    watcher.on('exit', () => { if (mediaProc === watcher) mediaProc = null; });
+    watcher.on('error', (error) => {
+      if (mediaProc === watcher) mediaProc = null;
+      log('media watcher failed', error.message);
+    });
+    watcher.stdout.on('data', (chunk) => {
+      if (mediaProc !== watcher) return;
       buf += chunk.toString('utf8');
       const lines = buf.split(/\r?\n/);
       buf = lines.pop() || '';
@@ -588,11 +623,10 @@ function startMediaWatcher() {
             title: mediaState.title || fallbackTitle || '',
             artist: mediaState.artist || '',
           };
-          if (alive(topbarWin)) topbarWin.webContents.send('topbar-status', topbarStatus);
+          sendTopbarStatus();
         } catch {}
       }
     });
-    mediaProc.on('exit', () => { mediaProc = null; });
   } catch (e) {
     log('startMediaWatcher failed', e.message);
   }
@@ -702,26 +736,64 @@ function setTopbarOnTop(onTop) {
   }
 }
 
-function applyTopbarLayerNow() {
-  if (!alive(topbarWin)) return;
-  const onDesktop = isOnDesktopNow || !fgAppKey();
-  const excluded = isFgAppExcluded();
-  const layer = config.topbarLayer || 'always';
-  if (!config.topbarEnabled || (!onDesktop && isForegroundFullscreen())) {
-    if (topbarWin.isVisible()) topbarWin.hide();
-    return;
+function topbarEnabled() {
+  return config.topbarEnabled && !topbarSuppressed;
+}
+
+function canHideLastBar() {
+  return barShortcuts.some(entry => entry.registered);
+}
+
+function toggleTopbar() {
+  const enabled = !topbarEnabled();
+  if (!enabled && dockSuppressed && !canHideLastBar()) return;
+  leaveFocus();
+  topbarSuppressed = false;
+  if (config.topbarEnabled !== enabled) {
+    config.topbarEnabled = enabled;
+    saveConfig();
   }
-  if (layer === 'desktop' && !onDesktop && !topbarPeek && !menuOpen) {
+  syncTopbarVisibility();
+  notifySettings();
+}
+
+function syncTopbarVisibility() {
+  const enabled = topbarEnabled();
+  applyTopbarLayerNow();
+  syncWorkArea();
+  if (enabled) {
+    refreshTopbarStatus(true);
+    startMediaWatcher();
+    setTimeout(captureTopbarBackdrop, 100);
+  } else {
+    hideTrayPopup();
+    stopMediaWatcher();
+    mediaGraceUntil = 0;
+    mediaState = { playing: false, title: '', artist: '' };
+  }
+}
+
+// 手动隐藏优先于桌面常驻和碰顶浮出。只有顶栏自己的菜单能保持浮出状态。
+function applyTopbarLayerNow(fullscreen = !isOnDesktopNow && isForegroundFullscreen(), overPill = false, desktopHwnd) {
+  if (!alive(topbarWin)) return;
+  const onDesktop = isOnDesktopNow;
+  const layer = config.topbarLayer || 'always';
+  if (!topbarEnabled() || fullscreen) {
+    topbarPeek = false;
+    topbarPeekLeaveAt = 0;
+  }
+  const peek = topbarPeek || topbarMenuOpen;
+  if (!topbarEnabled() || fullscreen || (layer === 'desktop' && !onDesktop && !peek)) {
+    setTopbarInteractive(false);
     if (topbarWin.isVisible()) topbarWin.hide();
     return;
   }
   if (topbarWin.isMinimized()) topbarWin.restore();
   if (!topbarWin.isVisible()) topbarWin.showInactive();
-  const shouldTop = topbarPeek || menuOpen || onDesktop || (layer === 'always' && !excluded);
+  const shouldTop = peek || onDesktop || (layer === 'always' && !isFgAppExcluded());
   setTopbarOnTop(shouldTop);
-  if (onDesktop) {
-    win32.ensureWindowAboveDesktop(topbarWin.getNativeWindowHandle());
-  }
+  if (onDesktop) win32.ensureWindowAboveDesktop(topbarWin.getNativeWindowHandle(), desktopHwnd);
+  setTopbarInteractive(topbarMenuOpen || (shouldTop && overPill));
 }
 
 function setTopbarInteractive(on) {
@@ -731,7 +803,7 @@ function setTopbarInteractive(on) {
 }
 
 function computeTopReservePx() {
-  if (!config.topbarEnabled || !config.reserveTopWorkArea) return 0;
+  if (!topbarEnabled() || !config.reserveTopWorkArea) return 0;
   const d = screen.getPrimaryDisplay();
   const info = win32.getWorkAreaInfo();
   const ratio = info && info.scrH && d.bounds.height ? info.scrH / d.bounds.height : (d.scaleFactor || 1);
@@ -754,7 +826,8 @@ function applyNativeTaskbarSetting(hidden) {
   config.hideNativeTaskbar = applied;
   saveConfig();
   topbarStatus.nativeTaskbarHidden = applied;
-  if (alive(topbarWin)) topbarWin.webContents.send('topbar-status', topbarStatus);
+  notifySettings();
+  sendTopbarStatus();
   syncWorkArea();
   relayoutHandle();
   if (visible && alive(panelWin)) {
@@ -1022,6 +1095,7 @@ function slide(fromY, toY, ms, done) {
 //  3) 若上一轮收起动画还没结束（窗口仍在屏幕上），必须先真正隐藏再抓，否则会把自己截进玻璃里造成叠层。
 let showSeq = 0;
 let pendingShow = false;
+let restoreDockAfterTray = false;
 let dockBgTimer = null;
 let captureApiOk = null; // null=未探测；true=系统接受显示亲和性设置；false=不支持，直接放弃实时重抓
 let liveBackdropOk = false; // 运行期自检：显示状态下抓到的确实是「背后的画面」而不是自己
@@ -1119,13 +1193,13 @@ function doShowPanel(t, focus) {
   panelWin.setAlwaysOnTop(true, 'pop-up-menu');
   panelWin.webContents.send('visible', true);
   topbarStatus.dockVisible = true;
-  if (alive(topbarWin)) topbarWin.webContents.send('topbar-status', topbarStatus);
+  sendTopbarStatus();
   startBackdropWatch();
   startDockBackdropWatch();
   if (!reducedMotion) slide(t.y + 18, t.y, 180);
 }
 function showPanel(focus = false) {
-  if (!alive(panelWin) || visible || pendingShow) return;
+  if (win32.isTrayPreviewActive() || (dockSuppressed && !focusPeeking) || !alive(panelWin) || visible || pendingShow) return;
   if (alive(handleWin)) handleWin.hide();
   // 窗口仍在屏幕上时抓后景：显示亲和性可用就直接抓（不隐藏窗口，避免闪烁）；
   // 亲和性不可用时才退回「先隐藏再抓」，代价是多一次短暂隐藏
@@ -1148,6 +1222,7 @@ function showPanel(focus = false) {
 }
 // 用户点击图标后收起底栏：同时解除底部热区，直到鼠标离开热区才允许再次呼出（避免刚点完就闪回）
 function hidePanelAfterAction() {
+  if (focusPeeking) return hidePanel();
   if (config.dockAlwaysVisible) return;
   // 桌面状态下底栏本来就该常驻：此时若「收起→立刻弹回」，入场动画会让整条底栏放大一遍
   if (isOnDesktopNow) return;
@@ -1155,20 +1230,126 @@ function hidePanelAfterAction() {
   suppressUntil = Date.now() + 1200;
   hidePanel();
 }
-function hidePanel() {
+function suppressDock() {
+  if (!topbarEnabled() && !canHideLastBar() && !barsSnapshot) return;
+  dockSuppressed = true;
+  restoreDockAfterTray = false;
+  dwellStart = leaveStart = 0;
+  hidePanel(); // 同时取消尚未完成的后景抓取与延迟显示
+  if (alive(handleWin)) handleWin.hide();
+  if (!topbarEnabled()) hideTrayPopup();
+}
+
+function revealDock() {
+  win32.endTrayPreview();
+  dockSuppressed = manualHidden = false;
+  suppressUntil = 0;
+  showPanel(true);
+}
+
+function leaveFocus() {
+  barsSnapshot = null;
+  focusPeekStart = 0;
+  if (focusPeeking) hidePanel();
+  focusPeeking = false;
+}
+
+function toggleDock() {
+  leaveFocus();
+  if (visible || pendingShow) suppressDock();
+  else revealDock();
+  notifySettings();
+}
+
+// 专注模式不覆盖用户设置。单栏快捷键只恢复该栏，并结束本次专注。
+function toggleBothBars() {
+  if (barsSnapshot) {
+    const previous = barsSnapshot;
+    leaveFocus();
+    topbarSuppressed = previous.topbarSuppressed;
+    dockSuppressed = previous.dockSuppressed;
+    if (topbarEnabled()) syncTopbarVisibility();
+    if (previous.dockVisible && !isForegroundFullscreen()) showPanel(false);
+    notifySettings();
+    return;
+  }
+  if (!topbarEnabled() && dockSuppressed) {
+    toggleTopbar();
+    revealDock();
+    notifySettings();
+    return;
+  }
+  if (!barShortcuts[2].registered && !config.focusPeek) return;
+  barsSnapshot = { topbarSuppressed, dockSuppressed, dockVisible: visible || pendingShow || restoreDockAfterTray };
+  const hadTopbar = topbarEnabled();
+  topbarSuppressed = true;
+  win32.endTrayPreview();
+  if (alive(settingsWin)) settingsWin.close();
+  suppressDock();
+  if (hadTopbar) syncTopbarVisibility();
+}
+
+function pollFocusPeek(now = Date.now()) {
+  if (!config.focusPeek) return;
+  const p = screen.getCursorScreenPoint();
+  const area = dockArea();
+  const atEdge = inRect(p, { x: area.x + (area.width - config.hotZoneWidth) / 2,
+    y: area.y + area.height - 10, width: config.hotZoneWidth, height: 10 });
+  if (!focusPeeking) {
+    if (!atEdge || isForegroundFullscreen()) { focusPeekStart = 0; return; }
+    if (!focusPeekStart) focusPeekStart = now;
+    if (now - focusPeekStart < 1500) return;
+    focusPeeking = true;
+    focusPeekStart = 0;
+    showPanel(false);
+    pollShellState();
+  } else if (isForegroundFullscreen() || (!menuOpen && !atEdge && !inRect(p, panelTarget(), 24))) {
+    hidePanel();
+  }
+}
+
+function registerBarShortcuts() {
+  for (const entry of barShortcuts) {
+    const key = config[entry.key];
+    entry.registered = false;
+    try {
+      if (typeof key === 'string' && key) entry.registered = globalShortcut.register(key, entry.toggle);
+    } catch (error) { log('shortcut error', entry.key, error.message); }
+    if (!entry.registered) console.warn('无法注册快捷键', entry.key, key);
+  }
+}
+
+// 在 Explorer 显示任务栏前同步撤下两个窗口，避免收起动画、延迟显示或触底唤起造成重叠。
+function yieldDockToSystemTray() {
+  restoreDockAfterTray ||= visible || pendingShow;
+  dwellStart = leaveStart = focusPeekStart = 0;
+  hidePanel({ immediate: true });
+  if (alive(handleWin)) handleWin.hide();
+}
+
+function hidePanel({ immediate = false } = {}) {
+  focusPeeking = false;
   showSeq++;
   pendingShow = false;
+  if (immediate) {
+    clearTimeout(animTimer);
+    animTimer = null;
+    animating = false;
+    // 收起动画期间 visible 已为 false，但窗口可能还留在屏幕上。
+    if (alive(panelWin) && panelWin.isVisible()) panelWin.hide();
+  }
   if (!alive(panelWin) || !visible) return;
   visible = false;
   stopBackdropWatch();
   stopDockBackdropWatch();
   panelWin.webContents.send('visible', false);
   topbarStatus.dockVisible = false;
-  if (alive(topbarWin)) topbarWin.webContents.send('topbar-status', topbarStatus);
+  sendTopbarStatus();
+  if (immediate) return;
   const finish = () => {
     if (!visible && alive(panelWin)) {
       panelWin.hide();
-      if (alive(handleWin) && !isForegroundFullscreen()) handleWin.showInactive();
+      if (!dockSuppressed && alive(handleWin) && !isForegroundFullscreen()) handleWin.showInactive();
     }
   };
   if (reducedMotion) {
@@ -1185,13 +1366,15 @@ let leaveStart = 0;
 let pollTimer = null;
 function pollCursor() {
   if (!alive(panelWin)) return;
+  if (barsSnapshot) return pollFocusPeek();
+  if (dockSuppressed && !topbarEnabled()) return;
   const p = screen.getCursorScreenPoint();
   const deskState = win32.getDesktopState(process.pid);
   if (!deskState.isOwn && typeof deskState.onDesktop === 'boolean') {
     isOnDesktopNow = deskState.onDesktop;
   }
   const onDesktop = isOnDesktopNow;
-  // 只要进入桌面，重置手动收起标志，确保底栏与顶栏立刻常驻呈现；离开桌面时允许底栏平滑自动收起
+  // 返回桌面只重置底栏的临时收起状态，顶栏遵循用户保存的选择。
   if (onDesktop && !prevDesktopState) {
     manualHidden = false;
   } else if (!onDesktop && prevDesktopState && visible) {
@@ -1201,54 +1384,34 @@ function pollCursor() {
 
   const fullscreen = onDesktop ? false : isForegroundFullscreen();
 
-  // 1) 顶部全能灵动岛：桌面时强制常驻且防 Win+D 压底；应用内按全屏避让 + 层级控制 + 空白区鼠标穿透
-  if (alive(topbarWin)) {
-    const dTop = screen.getPrimaryDisplay();
-    const tb = topbarWin.getBounds();
-    const lx = p.x - tb.x;
-    const ly = p.y - tb.y;
-    const overPill = topbarWin.isVisible() && topbarRects.some((r) => lx >= r.x && lx <= r.x + r.width && ly >= r.y && ly <= r.y + r.height);
-    const inTopCenterHot = !fullscreen && p.y <= dTop.bounds.y + 5 && Math.abs(p.x - (dTop.bounds.x + dTop.bounds.width / 2)) <= 240;
-
-    if (!config.topbarEnabled || fullscreen) {
-      topbarPeek = false;
-      if (topbarWin.isVisible()) topbarWin.hide();
-    } else {
-      const layer = config.topbarLayer || 'always';
-      const excluded = isFgAppExcluded();
-      const needsPeekMode = !onDesktop && (layer !== 'always' || excluded);
-
-      if (needsPeekMode) {
-        if (inTopCenterHot || (topbarPeek && (overPill || menuOpen))) {
-          topbarPeek = true;
-          topbarPeekLeaveAt = 0;
-        } else if (topbarPeek) {
-          if (!topbarPeekLeaveAt) topbarPeekLeaveAt = Date.now();
-          if (Date.now() - topbarPeekLeaveAt >= 320) {
-            topbarPeek = false;
-            topbarPeekLeaveAt = 0;
-          }
-        }
-      } else {
+  // 手动隐藏时无需轮询顶栏位置或检测热区。
+  if (topbarEnabled() && alive(topbarWin)) {
+    let overPill = false;
+    if (!fullscreen) {
+      const tb = topbarWin.getBounds();
+      const lx = p.x - tb.x;
+      const ly = p.y - tb.y;
+      overPill = topbarWin.isVisible() && topbarRects.some((r) => lx >= r.x && lx <= r.x + r.width && ly >= r.y && ly <= r.y + r.height);
+      const needsPeek = !onDesktop && ((config.topbarLayer || 'always') !== 'always' || isFgAppExcluded());
+      const atTop = ly >= 0 && ly <= 5 && Math.abs(lx - tb.width / 2) <= 240;
+      if (!needsPeek) {
         topbarPeek = false;
         topbarPeekLeaveAt = 0;
-      }
-
-      if (layer === 'desktop' && !onDesktop && !topbarPeek && !menuOpen) {
-        if (topbarWin.isVisible()) topbarWin.hide();
-        setTopbarInteractive(false);
-      } else {
-        if (topbarWin.isMinimized()) topbarWin.restore();
-        if (!topbarWin.isVisible()) topbarWin.showInactive();
-        const shouldTop = topbarPeek || menuOpen || onDesktop || (layer === 'always' && !excluded);
-        setTopbarOnTop(shouldTop);
-        if (onDesktop) {
-          win32.ensureWindowAboveDesktop(topbarWin.getNativeWindowHandle(), deskState.desktopHwnd);
+      } else if (atTop || (topbarPeek && (overPill || topbarMenuOpen))) {
+        topbarPeek = true;
+        topbarPeekLeaveAt = 0;
+      } else if (topbarPeek) {
+        if (!topbarPeekLeaveAt) topbarPeekLeaveAt = Date.now();
+        if (Date.now() - topbarPeekLeaveAt >= 320) {
+          topbarPeek = false;
+          topbarPeekLeaveAt = 0;
         }
-        setTopbarInteractive(Boolean(menuOpen || (shouldTop && overPill) || (onDesktop && overPill)));
       }
     }
+    applyTopbarLayerNow(fullscreen, overPill, deskState.desktopHwnd);
   }
+
+  if (dockSuppressed || win32.isTrayPreviewActive()) return;
 
   // 2) 底部 Dock 常驻逻辑：
   //    - 在桌面时：始终常驻显示（不受 dockAlwaysVisible 开关影响，并防 Win+D 被桌面遮住）；
@@ -1266,13 +1429,17 @@ function pollCursor() {
 
   const shouldAlwaysShowDock = onDesktop || (config.dockAlwaysVisible && !shouldAutoHideForWindow && !fullscreen);
 
+  // 复用现有轮询，原生菜单延长预览时不会提前唤回。全屏和新出现的遮挡优先。
+  const restore = restoreDockAfterTray && !fullscreen && !shouldAutoHideForWindow;
+  restoreDockAfterTray = false;
   if (!visible) {
+    if (pendingShow) return;
     if (alive(handleWin)) {
       if ((fullscreen || onDesktop) && handleWin.isVisible()) handleWin.hide();
       else if (!fullscreen && !onDesktop && !handleWin.isVisible()) handleWin.showInactive();
     }
     // 在桌面或智能常驻无遮挡时自动常驻滑出底栏
-    if (shouldAlwaysShowDock && !manualHidden && Date.now() > suppressUntil) {
+    if ((shouldAlwaysShowDock || restore) && !manualHidden && Date.now() > suppressUntil) {
       dwellStart = 0;
       lastDockedAutoHide = false;
       showPanel(false);
@@ -1347,7 +1514,7 @@ function createWindows() {
     }
   });
   panelWin.on('blur', () => {
-    if (config.dockAlwaysVisible || isOnDesktopNow) return;
+    if (config.dockAlwaysVisible || isOnDesktopNow || focusPeeking) return;
     if (!menuOpen && armed) setTimeout(() => { if (visible && !menuOpen && !isOnDesktopNow && alive(panelWin) && !inRect(screen.getCursorScreenPoint(), panelWin.getBounds(), 4)) hidePanel(); }, 120);
   });
   panelWin.on('closed', () => { panelWin = null; });
@@ -1374,7 +1541,7 @@ function createWindows() {
   handleWin.once('ready-to-show', () => {
     if (!alive(handleWin)) return;
     pushBackdrop();
-    if (!visible) handleWin.showInactive();
+    if (!visible && !dockSuppressed && !win32.isTrayPreviewActive()) handleWin.showInactive();
   });
   handleWin.on('closed', () => { handleWin = null; });
 
@@ -1404,10 +1571,9 @@ function createWindows() {
   topbarWin.loadFile(path.join(__dirname, 'renderer', 'topbar.html'));
   topbarWin.webContents.on('did-finish-load', () => {
     if (!alive(topbarWin)) return;
-    topbarWin.webContents.send('topbar-status', topbarStatus);
-    if (config.topbarEnabled && !IS_SELFTEST && !isForegroundFullscreen()) {
-      topbarWin.showInactive();
-      topbarWin.setAlwaysOnTop(true, 'pop-up-menu');
+    sendTopbarStatus();
+    if (topbarEnabled() && !IS_SELFTEST) {
+      applyTopbarLayerNow();
       syncWorkArea();
       setTimeout(captureTopbarBackdrop, 120);
     }
@@ -1504,7 +1670,7 @@ function trayPopupBounds(count) {
   const cols = 6;
   const rows = Math.max(1, Math.min(4, Math.ceil(Math.max(count, 1) / cols)));
   const cardW = 382;
-  const cardH = 58 + rows * 52;
+  const cardH = 66 + rows * 52;
   return {
     x: Math.round(d.bounds.x + (d.bounds.width - cardW) / 2) - TRAY_PAD,
     y: d.bounds.y + 48 - TRAY_PAD,
@@ -1516,11 +1682,13 @@ function trayPopupBounds(count) {
 // 仅在浮窗已显示时原位更新列表，绝不重复抓后景（避免把自己截进背景造成越退越白/叠层）
 async function refreshTrayPopupItems() {
   if (!alive(trayWin) || !trayVisible) return;
-  const prevSig = trayItems.map((x) => x.base).join(',');
+  const prevSig = trayItems.map((x) => `${x.base}:${x.pid}`).join(',');
   const items = await scanTrayAppsAsync();
   if (!alive(trayWin) || !trayVisible) return;
-  const nextSig = items.map((x) => x.base).join(',');
+  const nextSig = items.map((x) => `${x.base}:${x.pid}`).join(',');
   if (nextSig !== prevSig) {
+    trayPopupSeq++;
+    cancelTrayLookup();
     const b = trayPopupBounds(items.length);
     trayWin.setBounds(b);
     trayWin.webContents.send('tray-items', items);
@@ -1533,7 +1701,9 @@ async function showTrayPopup() {
     return refreshTrayPopupItems();
   }
   // 0 延迟秒开：若后台预热缓存已有数据，立即弹出浮窗，再异步无感核对最新变化
+  const seq = ++trayPopupSeq;
   const items = trayItems.length ? trayItems : await scanTrayAppsAsync();
+  if (seq !== trayPopupSeq || !alive(trayWin) || (dockSuppressed && !topbarEnabled())) return;
   const b = trayPopupBounds(items.length);
   trayWin.setBounds(b);
   // 确保窗口隐藏状态下抓取正后方真实画面
@@ -1550,7 +1720,7 @@ async function showTrayPopup() {
   trayWin.webContents.send('tray-items', items);
   trayVisible = true;
   topbarStatus.trayVisible = true;
-  if (alive(topbarWin)) topbarWin.webContents.send('topbar-status', topbarStatus);
+  sendTopbarStatus();
   trayWin.show();
   trayWin.setAlwaysOnTop(true, 'pop-up-menu');
   trayWin.webContents.send('tray-visible', true);
@@ -1560,11 +1730,13 @@ async function showTrayPopup() {
 }
 
 function hideTrayPopup() {
+  cancelTrayLookup();
+  trayPopupSeq++;
   if (!alive(trayWin) || !trayVisible) return;
   trayVisible = false;
   trayLastHiddenAt = Date.now();
   topbarStatus.trayVisible = false;
-  if (alive(topbarWin)) topbarWin.webContents.send('topbar-status', topbarStatus);
+  sendTopbarStatus();
   trayWin.webContents.send('tray-visible', false);
   setTimeout(() => {
     if (!trayVisible && alive(trayWin)) trayWin.hide();
@@ -1828,7 +2000,7 @@ function boundsDiffer(win, want) {
   return Math.abs(b.x - want.x) > 1 || Math.abs(b.y - want.y) > 1 || Math.abs(b.width - want.width) > 1 || Math.abs(b.height - want.height) > 1;
 }
 function checkLayoutDrift() {
-  if (!alive(panelWin)) return;
+  if (!alive(panelWin) || (barsSnapshot && !focusPeeking)) return;
   const sig = displaySig();
   const sigChanged = sig !== lastDisplaySig;
   lastDisplaySig = sig;
@@ -1908,9 +2080,13 @@ function revealTarget(p) {
 
 function popup(template, pos, targetWin = panelWin) {
   menuOpen = true;
+  topbarMenuOpen = targetWin === topbarWin;
   const opts = {
     window: alive(targetWin) ? targetWin : panelWin,
-    callback: () => setTimeout(() => (menuOpen = false), 150),
+    callback: () => {
+      topbarMenuOpen = false;
+      setTimeout(() => { menuOpen = false; }, 150);
+    },
   };
   if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
     opts.x = Math.round(pos.x);
@@ -1919,138 +2095,112 @@ function popup(template, pos, targetWin = panelWin) {
   Menu.buildFromTemplate(template).popup(opts);
 }
 
+// 设置窗只在打开时创建，关闭后释放渲染进程。只暴露设置需要的字段。
+let settingsApp = null;
+function settingsState() {
+  const shortcuts = barShortcuts.map(({ key, label, registered }) => ({
+    key, label, value: config[key] || '', registered: !!registered,
+  }));
+  return {
+    version: app.getVersion(), shortcuts, topbarEnabled: topbarEnabled(), dockEnabled: !dockSuppressed,
+    topbarLayer: config.topbarLayer, reserveTopWorkArea: !!config.reserveTopWorkArea,
+    dockAlwaysVisible: !!config.dockAlwaysVisible, hideNativeTaskbar: win32.isNativeTaskbarHidden(),
+    canHideTop: !dockSuppressed || canHideLastBar(), canHideDock: topbarEnabled() || canHideLastBar(),
+    canFocus: shortcuts[2].registered || !!config.focusPeek,
+    focusPeek: !!config.focusPeek, preferNativeTray: !!config.preferNativeTray,
+    includePublicDesktop: !!config.includePublicDesktop, checkUpdates: !!config.checkUpdates,
+    autoStart: getAutostart(), currentApp: settingsApp,
+    excluded: Array.isArray(config.topbarExcludedApps) ? config.topbarExcludedApps : [],
+  };
+}
+function notifySettings() {
+  if (alive(settingsWin)) settingsWin.webContents.send('settings-state', settingsState());
+}
+function openSettings() {
+  if (barsSnapshot) toggleBothBars();
+  hideTrayPopup();
+  const key = fgAppKey();
+  settingsApp = key ? { key, name: lastFgApp.name } : null;
+  if (alive(settingsWin)) {
+    if (settingsWin.isMinimized()) settingsWin.restore();
+    settingsWin.show();
+    notifySettings();
+    return;
+  }
+  const win = settingsWin = new BrowserWindow({
+    width: 724, height: 534, minWidth: 580, minHeight: 415, show: false,
+    title: 'Glass Dock 设置', autoHideMenuBar: true, backgroundMaterial: 'mica',
+    backgroundColor: '#00000000',
+    webPreferences: { preload: path.join(__dirname, 'renderer', 'settings-preload.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.setMenu(null);
+  win.once('ready-to-show', () => { if (alive(win)) win.show(); });
+  win.on('closed', () => { if (settingsWin === win) settingsWin = null; });
+  win.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
+}
+
+function changeSetting(key, value) {
+  switch (key) {
+    case 'read': return;
+    case 'topbarEnabled':
+      if (typeof value === 'boolean' && value !== topbarEnabled()) toggleTopbar();
+      return;
+    case 'dockEnabled':
+      if (typeof value === 'boolean' && value === dockSuppressed) {
+        if (value) { dockSuppressed = manualHidden = false; showPanel(false); }
+        else suppressDock();
+      }
+      return;
+    case 'focus':
+      if (!barsSnapshot && settingsState().canFocus) toggleBothBars();
+      return;
+    case 'topbarLayer':
+      if (!['always', 'normal', 'desktop'].includes(value)) return;
+      config.topbarLayer = value;
+      applyTopbarLayerNow();
+      break;
+    case 'excludeCurrent':
+    case 'removeExclusion': {
+      const list = new Set(Array.isArray(config.topbarExcludedApps) ? config.topbarExcludedApps : []);
+      if (key === 'excludeCurrent' && settingsApp) list.add(settingsApp.key);
+      else if (key === 'removeExclusion') list.delete(value);
+      config.topbarExcludedApps = Array.from(list);
+      applyTopbarLayerNow();
+      break;
+    }
+    case 'hideNativeTaskbar': if (typeof value === 'boolean') applyNativeTaskbarSetting(value); return;
+    case 'autoStart': if (typeof value === 'boolean') setAutostart(value); return;
+    case 'elevated': setupElevatedAutostart(); return;
+    case 'update': updates.check(true); return;
+    case 'desktop': shell.openPath(USER_DESKTOP); return;
+    case 'newFolder': newFolderOnDesktop(); return;
+    case 'reserveTopWorkArea': case 'dockAlwaysVisible': case 'focusPeek':
+    case 'preferNativeTray': case 'checkUpdates': case 'includePublicDesktop':
+      if (typeof value !== 'boolean') return;
+      config[key] = value;
+      if (key === 'reserveTopWorkArea') syncWorkArea();
+      if (key === 'includePublicDesktop') refresh();
+      if (key === 'dockAlwaysVisible' && value && !visible && !dockSuppressed) showPanel(false);
+      break;
+    default: return;
+  }
+  saveConfig();
+}
+ipcMain.handle('settings-change', (event, key, value) => {
+  if (!alive(settingsWin) || event.sender !== settingsWin.webContents) return null;
+  changeSetting(key, value);
+  return settingsState();
+});
+
 function bgMenu() {
-  const curKey = fgAppKey();
-  const curName = lastFgApp && lastFgApp.name ? lastFgApp.name : '';
-  const excludedList = Array.isArray(config.topbarExcludedApps) ? config.topbarExcludedApps : [];
-  const curExcluded = curKey ? excludedList.includes(curKey) : false;
-  const curLayer = config.topbarLayer || 'always';
-
-  const layerSubmenu = [
-    {
-      label: '始终置顶（覆盖普通窗口）',
-      type: 'radio',
-      checked: curLayer === 'always',
-      click: () => {
-        config.topbarLayer = 'always';
-        saveConfig();
-        applyTopbarLayerNow();
-      },
-    },
-    {
-      label: '不置顶（退到窗口后方，碰顶边浮出）',
-      type: 'radio',
-      checked: curLayer === 'normal',
-      click: () => {
-        config.topbarLayer = 'normal';
-        saveConfig();
-        applyTopbarLayerNow();
-      },
-    },
-    {
-      label: '仅在桌面显示（应用前台隐藏，碰顶边浮出）',
-      type: 'radio',
-      checked: curLayer === 'desktop',
-      click: () => {
-        config.topbarLayer = 'desktop';
-        saveConfig();
-        applyTopbarLayerNow();
-      },
-    },
-    ...(curKey
-      ? [
-          { type: 'separator' },
-          {
-            label: `在「${curName}」中不置顶`,
-            type: 'checkbox',
-            checked: curExcluded,
-            click: (m) => {
-              const next = new Set(Array.isArray(config.topbarExcludedApps) ? config.topbarExcludedApps : []);
-              if (m.checked) next.add(curKey);
-              else next.delete(curKey);
-              config.topbarExcludedApps = Array.from(next);
-              saveConfig();
-              applyTopbarLayerNow();
-            },
-          },
-        ]
-      : []),
-    ...(excludedList.length
-      ? [
-          { type: 'separator' },
-          ...excludedList.map((appId) => ({
-            label: `移除不置顶：${appId}`,
-            click: () => {
-              config.topbarExcludedApps = (config.topbarExcludedApps || []).filter((x) => x !== appId);
-              saveConfig();
-              applyTopbarLayerNow();
-            },
-          })),
-        ]
-      : []),
-  ];
-
   return [
-    {
-      label: '打开后台托盘浮窗（微信/代理等）',
-      click: () => toggleTrayPopup(),
-    },
+    { label: trayVisible ? '收起后台托盘' : '打开后台托盘', enabled: !barsSnapshot, click: toggleTrayPopup },
+    { label: barsSnapshot ? '退出专注模式' : '专注模式',
+      enabled: !!barsSnapshot || !!barShortcuts[2].registered || !!config.focusPeek, click: toggleBothBars },
+    { label: '设置…', click: openSettings },
     { type: 'separator' },
-    {
-      label: '隐藏 Windows 原生任务栏',
-      type: 'checkbox',
-      checked: win32.isNativeTaskbarHidden(),
-      click: (m) => applyNativeTaskbarSetting(m.checked),
-    },
-    {
-      label: '底部 Dock 智能常驻（窗口遮挡自动隐藏）',
-      type: 'checkbox',
-      checked: Boolean(config.dockAlwaysVisible),
-      click: (m) => {
-        config.dockAlwaysVisible = m.checked;
-        saveConfig();
-        if (m.checked && !visible) showPanel(false);
-      },
-    },
-    {
-      label: '显示顶部全能灵动岛',
-      type: 'checkbox',
-      checked: Boolean(config.topbarEnabled),
-      click: (m) => {
-        config.topbarEnabled = m.checked;
-        saveConfig();
-        syncWorkArea();
-        applyTopbarLayerNow();
-        if (m.checked) setTimeout(captureTopbarBackdrop, 100);
-      },
-    },
-    {
-      label: '顶栏显示层级',
-      submenu: layerSubmenu,
-    },
-    {
-      label: '顶部预留工作区（窗口下移 46px）',
-      type: 'checkbox',
-      checked: Boolean(config.reserveTopWorkArea),
-      click: (m) => {
-        config.reserveTopWorkArea = m.checked;
-        saveConfig();
-        syncWorkArea();
-      },
-    },
-    { type: 'separator' },
-    { label: '在桌面新建文件夹', click: newFolderOnDesktop },
-    { label: '打开桌面文件夹', click: () => shell.openPath(USER_DESKTOP) },
-    { type: 'separator' },
-    { label: '开机自动启动', type: 'checkbox', checked: getAutostart(), click: (m) => setAutostart(m.checked) },
-    { label: '开机自动启动（管理员权限，免 UAC 弹窗）', click: () => setupElevatedAutostart() },
-    { label: '显示公共桌面的图标', type: 'checkbox', checked: config.includePublicDesktop, click: (m) => { config.includePublicDesktop = m.checked; saveConfig(); refresh(); } },
-    { type: 'separator' },
-    { label: `检查更新…（当前 v${app.getVersion()}）`, click: () => updates.check(true) },
-    { label: '自动检查更新', type: 'checkbox', checked: Boolean(config.checkUpdates),
-      click: m => { config.checkUpdates = m.checked; saveConfig(); } },
-    { type: 'separator' },
-    { label: '退出 Glass Dock（恢复原生任务栏）', click: () => app.quit() },
+    { label: '退出 Glass Dock', click: () => app.quit() },
   ];
 }
 
@@ -2058,11 +2208,10 @@ function buildWindowGroupMenuItems(winList, fallbackId) {
   const list = Array.isArray(winList) && winList.length ? winList : (fallbackId ? [{ id: fallbackId, title: '当前窗口', active: false }] : []);
   if (list.length > 1) {
     return [
-      ...list.map((w) => ({
+      { label: `切换窗口（${list.length}）`, submenu: list.map((w) => ({
         label: `${w.active ? '● ' : '   '}${String(w.title || '窗口').slice(0, 32)}`,
         click: () => win32.focusOrToggleWindow(w.id, true),
-      })),
-      { type: 'separator' },
+      })) },
       { label: `最小化全部 (${list.length})`, click: () => { list.forEach((w) => win32.minimizeWindow(w.id)); setTimeout(pollShellState, 180); } },
       { label: `关闭全部窗口 (${list.length})`, click: () => { list.forEach((w) => win32.closeWindow(w.id)); setTimeout(pollShellState, 280); } },
     ];
@@ -2080,11 +2229,12 @@ ipcMain.on('context', (_e, info) => {
   if (info.type === 'win') {
     const hasExe = Boolean(info.exePath && fs.existsSync(info.exePath));
     const winItems = buildWindowGroupMenuItems(info.windows, info.id);
+    if (!winItems.length && !hasExe) return;
     popup([
       ...winItems,
-      { type: 'separator' },
       ...(hasExe
         ? [
+            ...(winItems.length ? [{ type: 'separator' }] : []),
             {
               label: '固定到常用',
               click: () => {
@@ -2098,15 +2248,23 @@ ipcMain.on('context', (_e, info) => {
               },
             },
             { label: '打开所在位置', click: () => shell.showItemInFolder(info.exePath) },
-            { type: 'separator' },
           ]
         : []),
-      ...bgMenu(),
     ], info);
   } else if (info.type === 'pin') {
     const i = info.index;
     const p = config.pins[i];
     if (!p) return;
+    const movePin = (offset) => {
+      const index = config.pins.indexOf(p);
+      const target = index + offset;
+      if (index < 0 || target < 0 || target >= config.pins.length) return;
+      config.pins.splice(index, 1);
+      config.pins.splice(target, 0, p);
+      saveConfig();
+      pinExeKeyCache.clear();
+      refresh();
+    };
     const runningInfo = windowsPayload.pinsRunning && windowsPayload.pinsRunning[i];
     const runActions = runningInfo
       ? [
@@ -2119,11 +2277,11 @@ ipcMain.on('context', (_e, info) => {
       ...runActions,
       { label: '打开所在位置', click: () => revealTarget(p.path) },
       { type: 'separator' },
-      { label: '向左移', enabled: i > 0, click: () => { config.pins.splice(i - 1, 0, config.pins.splice(i, 1)[0]); saveConfig(); pinExeKeyCache.clear(); refresh(); } },
-      { label: '向右移', enabled: i < config.pins.length - 1, click: () => { config.pins.splice(i + 1, 0, config.pins.splice(i, 1)[0]); saveConfig(); pinExeKeyCache.clear(); refresh(); } },
+      ...(config.pins.length > 1 ? [{ label: '移动位置', submenu: [
+        { label: '向左移', enabled: i > 0, click: () => movePin(-1) },
+        { label: '向右移', enabled: i < config.pins.length - 1, click: () => movePin(1) },
+      ] }] : []),
       { label: '取消固定', click: () => { unpinItem(i); pinExeKeyCache.clear(); refresh(); } },
-      { type: 'separator' },
-      ...bgMenu(),
     ], info);
   } else if (info.type === 'desk') {
     const item = scanDesktop().find((d) => d.path === info.path);
@@ -2142,8 +2300,6 @@ ipcMain.on('context', (_e, info) => {
           if (r.response === 0) await shell.trashItem(item.path).catch((err) => dialog.showErrorBox('删除失败', err.message));
         },
       },
-      { type: 'separator' },
-      ...bgMenu(),
     ], info);
   } else {
     popup(bgMenu(), info);
@@ -2204,13 +2360,7 @@ ipcMain.on('topbar-context', (_e, pos) => {
 });
 ipcMain.on('topbar-action', (_e, name) => {
   if (name === 'toggleDock') {
-    if (visible) {
-      manualHidden = true;
-      hidePanel();
-    } else {
-      manualHidden = false;
-      showPanel(true);
-    }
+    toggleDock();
     return;
   }
   if (name === 'toggleNativeTaskbar') {
@@ -2230,7 +2380,7 @@ ipcMain.on('topbar-action', (_e, name) => {
     mediaState.playing = !mediaState.playing;
     mediaGraceUntil = Date.now() + 1200;
     topbarStatus.media = { ...topbarStatus.media, playing: mediaState.playing };
-    if (alive(topbarWin)) topbarWin.webContents.send('topbar-status', topbarStatus);
+    sendTopbarStatus();
     win32.actions.mediaPlayPause();
     return;
   }
@@ -2238,7 +2388,7 @@ ipcMain.on('topbar-action', (_e, name) => {
     mediaState.playing = true;
     mediaGraceUntil = Date.now() + 1000;
     topbarStatus.media = { ...topbarStatus.media, playing: true };
-    if (alive(topbarWin)) topbarWin.webContents.send('topbar-status', topbarStatus);
+    sendTopbarStatus();
     win32.actions[name]();
     return;
   }
@@ -2250,14 +2400,27 @@ ipcMain.on('topbar-action', (_e, name) => {
 // 自绘液态玻璃托盘浮窗 IPC
 ipcMain.handle('tray-get-items', () => trayItems);
 ipcMain.on('tray-hide', hideTrayPopup);
-ipcMain.on('tray-activate', (_e, it) => activateTrayApp(it));
-ipcMain.on('tray-action', (_e, name) => {
+function currentTrayItem(event, ref) {
+  if (!ref || !trayVisible || !alive(trayWin) || event.sender !== trayWin.webContents) return null;
+  return trayItems.find(it => it.base === ref.base && it.pid === ref.pid);
+}
+ipcMain.on('tray-activate', (event, ref) => {
+  const item = currentTrayItem(event, ref);
+  if (item) activateTrayApp(item);
+});
+ipcMain.on('tray-action', (event, name) => {
+  if (!alive(trayWin) || event.sender !== trayWin.webContents || !trayVisible) return;
   hideTrayPopup();
+  if (name === 'systemTray') {
+    try { win32.previewSystemTray(yieldDockToSystemTray); }
+    catch (error) { log('system tray preview failed', error.message); }
+    return;
+  }
   if (name === 'openBluetooth') {
     shell.openExternal('ms-settings:bluetooth').catch(() => {});
   }
 });
-// 托盘浮窗里某个应用的右键菜单：统一用我们自绘的菜单（打开 / 应用功能命令 / 位置 / 强制退出）
+// 简版托盘菜单，供不支持原菜单的应用或 Shift + 右键使用。
 function buildTrayContextMenu(it, info) {
   trayMenuOpen = true;
   const hasPath = Boolean(it.path && fs.existsSync(it.path));
@@ -2312,11 +2475,70 @@ function buildTrayContextMenu(it, info) {
   });
 }
 
-ipcMain.on('tray-context', (_e, info) => {
-  const it = info && info.item;
-  if (!it || !alive(trayWin)) return;
-  // 右键一律弹出我们自己的菜单（行为可预期，也不再提供「跳去系统托盘点原版菜单」的入口）
-  buildTrayContextMenu(it, info);
+// 仅缓存短期的失败记录，不缓存窗口句柄。应用重启、图标变化后重新识别。
+const trayMisses = new Map();
+let activeTrayLookup = null;
+function cancelTrayLookup() {
+  if (activeTrayLookup) activeTrayLookup();
+}
+function requestAccessibleMenu(it, current, fallback) {
+  if (it.multipleIcons || !utilityProcess || !win32.hasVisibleTray()) return fallback();
+  const id = JSON.stringify([it.path, it.pid, it.uid, it.tip]);
+  if (Date.now() < (trayMisses.get(id) || 0)) return fallback();
+  let worker, timer, sent = false, done = false;
+  const stop = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    activeTrayLookup = null;
+    try { worker?.kill(); } catch {}
+  };
+  const finish = (ok) => {
+    if (done) return;
+    stop();
+    if (!current()) return;
+    if (ok) return hideTrayPopup();
+    if (trayMisses.size >= 64) trayMisses.clear();
+    trayMisses.set(id, Date.now() + 15000);
+    fallback();
+  };
+  try {
+    worker = utilityProcess.fork(path.join(__dirname, 'lib', 'tray-uia.js'), [], { serviceName: 'Glass Dock Tray' });
+    activeTrayLookup = stop;
+    timer = setTimeout(() => finish(false), 1000);
+    worker.on('exit', () => finish(false));
+    worker.on('error', () => finish(false));
+    worker.on('message', result => {
+      if (done) return;
+      if (!current()) return stop();
+      if (result !== 'ready' || sent) return finish(sent && result === 'sent');
+      // 查询和执行分开，避免图标找到后用户已关闭浮窗或切换应用。
+      sent = true;
+      try { worker.postMessage('show'); } catch { finish(false); }
+    });
+    worker.postMessage({ base: it.base, name: it.name, tip: it.tip });
+  } catch { finish(false); }
+}
+
+ipcMain.on('tray-context', (event, info) => {
+  const it = currentTrayItem(event, info?.item);
+  if (!it || trayMenuOpen || !Number.isInteger(info.x) || !Number.isInteger(info.y)) return;
+  cancelTrayLookup();
+  const seq = ++trayPopupSeq;
+  if (info.simple || !config.preferNativeTray) return buildTrayContextMenu(it, info);
+  const current = () => seq === trayPopupSeq && !trayMenuOpen && currentTrayItem(event, info.item) && trayWin.isFocused();
+  const fallback = () => { if (current()) buildTrayContextMenu(it, info); };
+  const checkMenu = win32.showNativeTrayMenu(it, screen.dipToScreenPoint(screen.getCursorScreenPoint()));
+  if (!checkMenu) return requestAccessibleMenu(it, current, fallback);
+
+  // 原生消息已投递时不再发送第二次右键，以免应用响应慢时弹出两个原生菜单。
+  const check = (last) => {
+    if (seq !== trayPopupSeq || !trayVisible || !alive(trayWin)) return;
+    if (!trayWin.isFocused() || checkMenu()) return hideTrayPopup();
+    if (!last) return setTimeout(() => check(true), 330);
+    fallback();
+  };
+  setTimeout(() => check(false), 90);
 });
 
 // ---------- 启动 ----------
@@ -2328,6 +2550,7 @@ app.whenReady().then(async () => {
     win32.setNativeTaskbarHidden(true);
     topbarStatus.nativeTaskbarHidden = true;
   }
+  if (!IS_SELFTEST) registerBarShortcuts();
   createWindows();
   log('windows');
   if (!IS_SELFTEST) {
@@ -2347,22 +2570,11 @@ app.whenReady().then(async () => {
   if (!IS_SELFTEST) {
     updates.start();
     setTimeout(() => scanTrayAppsAsync(), 400);
-    trayWarmTimer = setInterval(() => { if (!trayVisible) scanTrayAppsAsync(); }, 15000);
+    trayWarmTimer = setInterval(() => { if (!trayVisible && (!dockSuppressed || topbarEnabled())) scanTrayAppsAsync(); }, 15000);
   }
   screen.on('display-metrics-changed', relayoutHandle);
   screen.on('display-added', relayoutHandle);
   screen.on('display-removed', relayoutHandle);
-  try {
-    globalShortcut.register(config.shortcut, () => {
-      if (visible) {
-        manualHidden = true;
-        hidePanel();
-      } else {
-        manualHidden = false;
-        showPanel(true);
-      }
-    });
-  } catch {}
   if (!IS_SELFTEST && (process.argv.includes('--show') || config.dockAlwaysVisible)) {
     setTimeout(() => showPanel(false), 450);
   }
@@ -2492,8 +2704,13 @@ function restoreNativeTaskbarOnExit() {
   }
 }
 
-app.on('second-instance', () => showPanel(true));
+app.on('second-instance', () => {
+  if (barsSnapshot) toggleBothBars();
+  revealDock();
+  notifySettings();
+});
 app.on('before-quit', () => {
+  cancelTrayLookup();
   updates.stop();
   clearInterval(pollTimer);
   clearInterval(shellTimer);

@@ -158,10 +158,14 @@ Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyCont
   $rawExe = [string]$prop.ExecutablePath
   if (-not $rawExe) { return }
   $base = [System.IO.Path]::GetFileNameWithoutExtension($rawExe).ToLower()
-  if (-not $base -or $exclude -contains $base -or $seen.ContainsKey($base)) { return }
+  if (-not $base -or $exclude -contains $base) { return }
   if (-not $runningByName.ContainsKey($base)) { return }
 
-  $seen[$base] = $true
+  # Only use an unambiguous numeric icon ID. Zero is a valid ID.
+  if ($seen.ContainsKey($base)) {
+    $seen[$base].multipleIcons = $true
+    return
+  }
   $info = $runningByName[$base]
   $resolved = $info.path
   if (-not $resolved) { $resolved = Resolve-KnownPath $rawExe }
@@ -169,14 +173,18 @@ Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyCont
   $tipLine = if ($tip) { ($tip -split "[\r\n]+")[0].Trim() } else { '' }
   $iconFile = Ensure-TrayIcon $base $resolved
 
-  $result += [PSCustomObject]@{
+  $item = [PSCustomObject]@{
     base = $base
     exeName = [System.IO.Path]::GetFileName($rawExe)
     path = $resolved
     iconFile = $iconFile
     tip = $tipLine
     pid = $info.pid
+    uid = $prop.UID
+    multipleIcons = $false
   }
+  $seen[$base] = $item
+  $result += $item
 }
 
 $result = $result | Sort-Object base
