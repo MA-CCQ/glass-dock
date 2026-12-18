@@ -6,6 +6,10 @@ contextBridge.exposeInMainWorld('dock', {
   open: (p) => ipcRenderer.send('open', p),
   focusWindow: (id) => ipcRenderer.send('focus-window', id),
   focusWindowGroup: (ids) => ipcRenderer.send('focus-window-group', ids),
+  hoverWindowPicker: (req) => ipcRenderer.send('win-picker-hover', req),
+  leaveWindowPicker: (groupKey) => ipcRenderer.send('win-picker-leave', groupKey),
+  showWindowPicker: (req) => ipcRenderer.send('win-picker-show', req),
+  hideWindowPicker: (opts) => ipcRenderer.send('win-picker-hide', opts),
   context: (info) => ipcRenderer.send('context', info),
   hide: () => ipcRenderer.send('hide'),
   reportReducedMotion: (v) => ipcRenderer.send('reduced-motion', Boolean(v)),
@@ -37,4 +41,16 @@ contextBridge.exposeInMainWorld('trayPopup', {
   onVisible: (cb) => ipcRenderer.on('tray-visible', (_e, v) => cb(v)),
   onBackdrop: (cb) => ipcRenderer.on('tray-backdrop', (_e, light) => cb(light)),
   onBackdropImage: (cb) => ipcRenderer.on('tray-backdrop-image', (_e, url) => cb(url)),
+});
+
+contextBridge.exposeInMainWorld('winPicker', {
+  getData: () => ipcRenderer.invoke('win-picker-get-data'),
+  activate: (id) => ipcRenderer.send('win-picker-activate', id),
+  activateAll: (ids) => ipcRenderer.send('win-picker-activate-all', ids),
+  closeWindow: (id) => ipcRenderer.send('win-picker-close', id),
+  hide: (opts) => ipcRenderer.send('win-picker-hide', opts),
+  onData: (cb) => ipcRenderer.on('win-picker-data', (_e, d) => cb(d)),
+  onVisible: (cb) => ipcRenderer.on('win-picker-visible', (_e, v) => cb(v)),
+  onBackdrop: (cb) => ipcRenderer.on('win-picker-backdrop', (_e, light) => cb(light)),
+  onBackdropImage: (cb) => ipcRenderer.on('win-picker-backdrop-image', (_e, url) => cb(url)),
 });

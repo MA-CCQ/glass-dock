@@ -412,16 +412,38 @@ body.on-light .win-badge {
   transition-duration: 0.13s;
 }
 
-/* 键盘焦点双色环 */
-.tile:focus-visible {
+/* 键盘焦点双色环：仅在放大镜液滴未覆盖时显示，避免与 .loupe 液态玻璃边框叠加成双框 */
+.tile:focus-visible:not(.magnified) {
   box-shadow: 0 0 0 2px var(--focus-in), 0 0 0 4px var(--focus-out);
 }
-/* 底栏只保留图标：应用名称不再显示（悬停原生提示与 aria-label 仍保留，键盘/读屏不受影响） */
+/* 底栏应用默认只保留图标，文件夹与桌面文档外观相近则常驻显示名称以便一眼辨认 */
 .name {
   display: none;
   width: 100%; font-size: 13px; line-height: 17px; text-align: center;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   text-shadow: var(--name-shadow);
+}
+.tile.show-label {
+  gap: 2px;
+}
+.tile.show-label .icon {
+  width: 36px;
+  height: 36px;
+}
+.tile.show-label .icon svg {
+  width: 35px;
+  height: 35px;
+}
+.tile.show-label .icon img {
+  width: 32px;
+  height: 32px;
+}
+.tile.show-label .name {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 15px;
+  padding: 0 2px;
 }
 
 /* 新建桌面项目提示 */
@@ -472,6 +494,10 @@ body.on-light .win-badge {
 }
 .loupe.active {
   opacity: 1;
+}
+/* 键盘导航聚焦时统一在液滴外缘呈现单层高亮环，避免内外双白边叠加 */
+.loupe.active.kb-focus {
+  box-shadow: var(--loupe-shadow), 0 0 0 2px var(--accent);
 }
 /* 透镜曲面极细顶弧反光（不遮挡下方图标色彩） */
 .loupe-dome {

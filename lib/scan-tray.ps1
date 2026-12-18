@@ -144,10 +144,11 @@ Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
   if (-not $runningByName.ContainsKey($bn)) {
     $p = ''
     try { if ($_.Path) { $p = $_.Path } } catch {}
-    $runningByName[$bn] = @{ pid = $_.Id; path = $p }
+    $runningByName[$bn] = @{ pid = $_.Id; path = $p; pids = [Collections.Generic.List[int]]::new() }
   } elseif (-not $runningByName[$bn].path) {
     try { if ($_.Path) { $runningByName[$bn].path = $_.Path } } catch {}
   }
+  $runningByName[$bn].pids.Add($_.Id)
 }
 
 $seen = @{}
@@ -180,6 +181,7 @@ Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyCont
     iconFile = $iconFile
     tip = $tipLine
     pid = $info.pid
+    pids = $info.pids.ToArray()
     uid = $prop.UID
     multipleIcons = $false
   }

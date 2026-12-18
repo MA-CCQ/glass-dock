@@ -21,9 +21,10 @@ let deskTotal = 0;
 let lastRunningSig = '';
 let lastWindowsPayload = { pinsRunning: {}, unpinned: [] };
 let lastDragEndAt = 0;
+let kbModality = false;
 
-const FALLBACK = { app: '🧩', file: '📄' };
-const KIND_LABEL = { folder: '文件夹', app: '应用', file: '文件' };
+const FALLBACK = { app: '🧩', file: '📄', recyclebin: '🗑️' };
+const KIND_LABEL = { folder: '文件夹', app: '应用', file: '文件', recyclebin: '回收站' };
 const LOUPE_W = 84;
 const LOUPE_H = 68;
 const TILE_REF_HALF = 36; // 磁吸换算基准（固定值：tile 放大/按压时尺寸会变，用实时尺寸会让液滴左右跳）
@@ -33,6 +34,14 @@ const FOLDER_SVG = `<svg viewBox="0 0 36 36" aria-hidden="true">
   <path d="M3.5 9.5A2.8 2.8 0 0 1 6.3 6.7h7l2.9 2.9h13.5a2.8 2.8 0 0 1 2.8 2.8v14.8a2.8 2.8 0 0 1-2.8 2.8H6.3a2.8 2.8 0 0 1-2.8-2.8z" fill="url(#glass-folder-back)"/>
   <path d="M3.5 14.2a2.2 2.2 0 0 1 2.2-2.2h24.6a2.2 2.2 0 0 1 2.2 2.2v13a2.8 2.8 0 0 1-2.8 2.8H6.3a2.8 2.8 0 0 1-2.8-2.8z" fill="url(#glass-folder-front)"/>
   <path d="M5.7 12.8h24.6" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1" stroke-linecap="round"/>
+</svg>`;
+
+const RECYCLE_BIN_SVG = `<svg viewBox="0 0 36 36" aria-hidden="true">
+  <path d="M13.6 6.2a2 2 0 0 1 2-2h4.8a2 2 0 0 1 2 2v1.6h-8.8z" fill="none" stroke="url(#glass-bin-lid)" stroke-width="2" stroke-linejoin="round"/>
+  <rect x="6.2" y="7.4" width="23.6" height="3.2" rx="1.6" fill="url(#glass-bin-lid)"/>
+  <path d="M8.5 11.4h19l-1.7 18.1a3.2 3.2 0 0 1-3.2 2.9h-9.2a3.2 3.2 0 0 1-3.2-2.9z" fill="url(#glass-bin-body)"/>
+  <path d="M9.6 12.4h16.8" stroke="#ffffff" stroke-opacity="0.82" stroke-width="1" stroke-linecap="round"/>
+  <path d="M18 15.8l2.5 4.2h-1.6l-1.4-2.4-1.4 2.4h-1.6zM13.5 23.6l1.7-2.9 1.4.8-1 1.7h2.8v1.5h-4.1a1 1 0 0 1-.8-1.1zm9 0a1 1 0 0 1-.8 1.1h-2.1v-1.5h1.3l-1-1.7 1.4-.8z" fill="#10b981"/>
 </svg>`;
 
 // ---------- 生成圆角矩形凸透镜折射位移图（SVG feDisplacementMap） ----------
@@ -190,6 +199,10 @@ const loupe = {
     if (this.active && !rmQuery.matches) this.ensureLoop();
   },
 
+  setKeyboardFocus(on) {
+    if (loupeEl) loupeEl.classList.toggle('kb-focus', Boolean(on));
+  },
+
   detach() {
     if (this.tile) {
       this.tile.classList.remove('magnified', 'pressed');
@@ -199,7 +212,7 @@ const loupe = {
     this.pressed = false;
     this.magX = 0;
     this.magY = 0;
-    loupeEl.classList.remove('active');
+    loupeEl.classList.remove('active', 'kb-focus');
     if (this.raf) {
       cancelAnimationFrame(this.raf);
       this.raf = 0;
@@ -280,9 +293,25 @@ const loupe = {
   },
 };
 
+function tilePickerRequest(btn, trigger) {
+  const r = btn.getBoundingClientRect();
+  return {
+    groupKey: btn._pickerKey || '',
+    anchorX: Math.round(r.left + r.width / 2),
+    tileRect: {
+      left: Math.round(r.left),
+      top: Math.round(r.top),
+      width: Math.round(r.width),
+      height: Math.round(r.height),
+    },
+    trigger,
+  };
+}
+
 function tile(item, onContext, isFresh = false, opts = null) {
   const btn = document.createElement('button');
   btn.className = isFresh ? 'tile fresh' : 'tile';
+  if (item.kind === 'folder' || item.kind === 'file') btn.classList.add('show-label');
   if (opts && opts.winRunning) btn.classList.add('win-running');
   if (opts && opts.winActive) btn.classList.add('win-active');
   if (opts && opts.winMinimized) btn.classList.add('win-minimized');
@@ -292,6 +321,8 @@ function tile(item, onContext, isFresh = false, opts = null) {
   icon.className = 'icon';
   if (item.kind === 'folder') {
     icon.innerHTML = FOLDER_SVG;
+  } else if (item.kind === 'recyclebin' || /^shell:recyclebinfolder$/i.test(item.path || '')) {
+    icon.innerHTML = RECYCLE_BIN_SVG;
   } else if (item.icon) {
     const img = document.createElement('img');
     img.src = item.icon;
@@ -332,29 +363,62 @@ function tile(item, onContext, isFresh = false, opts = null) {
   }
 
   btn.addEventListener('pointerenter', (e) => {
+    kbModality = false;
+    const active = document.activeElement;
+    if (active && active !== btn && active.classList && active.classList.contains('tile')) {
+      active.blur();
+    }
+    loupe.setKeyboardFocus(false);
     loupe.updatePointer(btn, e.clientX, e.clientY);
     loupe.attach(btn);
+    if (btn._winIds && btn._winIds.length > 1 && btn._pickerKey && window.dock.hoverWindowPicker) {
+      window.dock.hoverWindowPicker(tilePickerRequest(btn, 'hover'));
+    } else if (window.dock.leaveWindowPicker) {
+      window.dock.leaveWindowPicker('');
+    }
   });
   btn.addEventListener('pointermove', (e) => {
+    kbModality = false;
+    loupe.setKeyboardFocus(false);
     loupe.updatePointer(btn, e.clientX, e.clientY);
   });
   btn.addEventListener('pointerdown', (e) => {
+    kbModality = false;
+    loupe.setKeyboardFocus(false);
     if (e.button === 0) loupe.setPressed(true);
   });
   btn.addEventListener('pointerup', () => loupe.setPressed(false));
   btn.addEventListener('pointercancel', () => loupe.setPressed(false));
   // 指针离开图标时立刻解除按压态：否则点击后（窗口隐藏导致 pointerup 丢失）
   // 按压状态会一直挂着，放大镜的磁吸跟随随之失效
-  btn.addEventListener('pointerleave', () => loupe.setPressed(false));
+  btn.addEventListener('pointerleave', () => {
+    loupe.setPressed(false);
+    if (btn._winIds && btn._winIds.length > 1 && btn._pickerKey && window.dock.leaveWindowPicker) {
+      window.dock.leaveWindowPicker(btn._pickerKey);
+    }
+  });
   btn.addEventListener('focus', () => {
     loupe.magX = 0;
     loupe.magY = 0;
     loupe.attach(btn);
+    const isKb = kbModality || (typeof btn.matches === 'function' && btn.matches(':focus-visible'));
+    loupe.setKeyboardFocus(isKb);
+  });
+  btn.addEventListener('blur', () => {
+    if (loupe.tile === btn) loupe.setKeyboardFocus(false);
   });
 
-  btn.addEventListener('click', () => {
+  btn.addEventListener('click', (e) => {
     if (Date.now() - lastDragEndAt < 120) return;
-    if (btn._winIds && btn._winIds.length > 1 && window.dock.focusWindowGroup) {
+    // 鼠标点击不保留按钮残留焦点，避免后续按回车时触发旧图标的 :focus-visible 边框叠加
+    if (e && e.detail > 0 && document.activeElement === btn) {
+      btn.blur();
+      loupe.setKeyboardFocus(false);
+    }
+    if (btn._winIds && btn._winIds.length > 1 && btn._pickerKey && window.dock.showWindowPicker) {
+      const trigger = !e || e.detail === 0 ? 'keyboard' : 'click';
+      window.dock.showWindowPicker(tilePickerRequest(btn, trigger));
+    } else if (btn._winIds && btn._winIds.length > 1 && window.dock.focusWindowGroup) {
       window.dock.focusWindowGroup(btn._winIds);
     } else if (btn._winId) {
       window.dock.focusWindow(btn._winId);
@@ -367,6 +431,7 @@ function tile(item, onContext, isFresh = false, opts = null) {
   btn.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (window.dock.hideWindowPicker) window.dock.hideWindowPicker({ immediate: true });
     onContext();
   });
   btn._onContext = onContext;
@@ -381,6 +446,8 @@ function applyPinRunningStates(pinsRunning = {}) {
     const r = pinsRunning[idx];
     el._winId = r ? r.id : '';
     el._winIds = r && Array.isArray(r.ids) ? r.ids : [];
+    el._windows = r && Array.isArray(r.windows) ? r.windows : [];
+    el._pickerKey = `pin:${idx}`;
     el.classList.toggle('win-running', Boolean(r));
     el.classList.toggle('win-active', Boolean(r && r.active));
     el.classList.toggle('win-minimized', Boolean(r && r.minimized));
@@ -424,6 +491,7 @@ function renderRunning(payload) {
       el._winId = w.id;
       el._winIds = w.ids || [w.id];
       el._windows = w.windows || [];
+      el._pickerKey = `unpinned:${w.groupKey || w.id}`;
       el.classList.toggle('win-running', true);
       el.classList.toggle('win-active', Boolean(w.active));
       el.classList.toggle('win-minimized', Boolean(w.minimized));
@@ -456,6 +524,7 @@ function renderRunning(payload) {
       btn._winId = w.id;
       btn._winIds = w.ids || [w.id];
       btn._windows = w.windows || [];
+      btn._pickerKey = `unpinned:${w.groupKey || w.id}`;
       return btn;
     })
   );
@@ -530,9 +599,17 @@ function render(state) {
 }
 
 // 离开面板区域时收起放大镜液滴
+function clearTileFocus() {
+  kbModality = false;
+  loupe.setKeyboardFocus(false);
+  const active = document.activeElement;
+  if (active && active.classList && active.classList.contains('tile')) {
+    active.blur();
+  }
+}
 shellEl.addEventListener('pointerleave', () => loupe.detach());
 window.addEventListener('pointerup', () => loupe.setPressed(false));
-window.addEventListener('blur', () => { loupe.setPressed(false); loupe.detach(); });
+window.addEventListener('blur', () => { loupe.setPressed(false); clearTileFocus(); loupe.detach(); });
 
 // 整个底栏任意位置：鼠标竖向滚轮 / 触控板双指横向或竖向滑动 → 统一丝滑横向滚动
 let wheelTarget = 0;
@@ -563,6 +640,7 @@ shellEl.addEventListener('wheel', (e) => {
   if (!dockTrackEl) return;
   const maxScroll = dockTrackEl.scrollWidth - dockTrackEl.clientWidth;
   if (maxScroll <= 2) return;
+  if (window.dock.hideWindowPicker) window.dock.hideWindowPicker();
   const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 240 : 1;
   const dx = e.deltaX * unit;
   const dy = e.deltaY * unit;
@@ -606,6 +684,7 @@ if (dockTrackEl) {
     if (!dragging && Math.abs(dx) > 6) {
       dragging = true;
       loupe.detach();
+      if (window.dock.hideWindowPicker) window.dock.hideWindowPicker();
       dockTrackEl.classList.add('dragging');
     }
     if (dragging) {
@@ -635,6 +714,7 @@ function stepScroll(dir) {
   if (!dockTrackEl) return;
   stopWheelAnim();
   loupe.detach();
+  if (window.dock.hideWindowPicker) window.dock.hideWindowPicker();
   const step = Math.max(220, Math.round(dockTrackEl.clientWidth * 0.55));
   const maxScroll = Math.max(0, dockTrackEl.scrollWidth - dockTrackEl.clientWidth);
   const target = Math.max(0, Math.min(maxScroll, dockTrackEl.scrollLeft + dir * step));
@@ -679,15 +759,34 @@ document.addEventListener('keydown', (e) => {
   if (!tiles.length) return;
   const idx = tiles.indexOf(document.activeElement);
 
+  if (e.key === 'Tab') {
+    kbModality = true;
+    return;
+  }
+
   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
     e.preventDefault();
+    kbModality = true;
     let next = 0;
     if (e.key === 'Home') next = 0;
     else if (e.key === 'End') next = tiles.length - 1;
     else if (idx === -1) next = e.key === 'ArrowRight' ? 0 : tiles.length - 1;
     else next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + tiles.length) % tiles.length;
     tiles[next].focus();
+    loupe.attach(tiles[next]);
+    loupe.setKeyboardFocus(true);
     tiles[next].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  } else if (e.key === 'ArrowUp') {
+    const targetTile = idx !== -1 ? tiles[idx] : (loupe.active && loupe.tile && loupe.tile.isConnected ? loupe.tile : null);
+    if (targetTile && targetTile._winIds && targetTile._winIds.length > 1 && targetTile._pickerKey && window.dock.showWindowPicker) {
+      e.preventDefault();
+      window.dock.showWindowPicker(tilePickerRequest(targetTile, 'keyboard'));
+    }
+  } else if (e.key === 'Enter' && idx === -1 && loupe.active && loupe.tile && loupe.tile.isConnected) {
+    // 鼠标悬停图标时按回车：直接激活当前悬停图标，不切入焦点环避免边框叠加
+    e.preventDefault();
+    loupe.setKeyboardFocus(false);
+    loupe.tile.click();
   } else if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && idx !== -1) {
     e.preventDefault();
     const r = tiles[idx].getBoundingClientRect();
@@ -717,8 +816,12 @@ window.dock.onState(render);
 if (window.dock.onWindows) window.dock.onWindows(renderRunning);
 window.dock.onVisible((v) => {
   shellEl.classList.toggle('in', v);
-  if (!v) loupe.detach();
-  else requestAnimationFrame(updateScrollChrome);
+  if (!v) {
+    clearTileFocus();
+    loupe.detach();
+  } else {
+    requestAnimationFrame(updateScrollChrome);
+  }
 });
 window.dock.onBackdrop((light) => document.body.classList.toggle('on-light', Boolean(light)));
 if (window.dock.onBackdropImage) {

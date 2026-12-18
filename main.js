@@ -5,12 +5,14 @@ const path = require('path');
 const fs = require('fs');
 const win32 = require('./lib/win32-shell');
 const { createUpdateChecker } = require('./lib/updates');
+const { PICKER_PAD, resolveWindowGroup, computeWinPickerBounds } = require('./lib/window-picker');
+const { isShellUri, resolveRunningPin, migrateShellPins, windowMatchesShellPin } = require('./lib/shell-targets');
 
 // 统一用户数据目录：安装版默认会变成 %APPDATA%\Glass Dock，这里固定为 glass-dock，
 // 保证已经固定的图标、配置、托盘图标缓存在安装后依然保留
 try { app.setPath('userData', path.join(app.getPath('appData'), 'glass-dock')); } catch {}
 
-const IS_SELFTEST = process.argv.includes('--selftest') || process.argv.includes('--selftest-topbar') || process.argv.includes('--selftest-tray');
+const IS_SELFTEST = process.argv.includes('--selftest') || process.argv.includes('--selftest-topbar') || process.argv.includes('--selftest-tray') || process.argv.includes('--selftest-picker');
 if (!IS_SELFTEST && !app.requestSingleInstanceLock()) {
   app.quit();
   process.exit(0);
@@ -57,6 +59,7 @@ const HANDLE_W = 160;
 const HANDLE_H = 12;
 const TOPBAR_H = 68; // 6px 上边距 + 36px 灵动岛 + 26px 外阴影留白
 
+let configNeedsSave = false;
 let config = loadConfig();
 const updates = createUpdateChecker({
   version: app.getVersion(), fetch: (...args) => net.fetch(...args),
@@ -80,11 +83,28 @@ let trayWin = null;
 let trayVisible = false;
 let trayLastHiddenAt = 0;
 let trayItems = [];
+let trayCacheReady = false;
+let trayExitTimer = null;
 let trayScanPromise = null;
 let trayWarmTimer = null;
 let trayLight = false;
 let trayBackdropImg = '';
 let trayMenuOpen = false;
+let winPickerWin = null;
+let winPickerVisible = false;
+let winPickerPinned = false;
+let winPickerGroupKey = '';
+let winPickerData = null;
+let winPickerCardRect = null;
+let winPickerTriggerRect = null;
+let winPickerBridgeRect = null;
+let winPickerAnchorScreenX = 0;
+let winPickerHoverTimer = null;
+let winPickerHideTimer = null;
+let winPickerLeaveStart = 0;
+let winPickerSeq = 0;
+let winPickerLastOpenedAt = 0;
+let winPickerLight = false;
 let visible = false;
 let menuOpen = false;
 let topbarMenuOpen = false;
@@ -143,7 +163,13 @@ let prevDesktopState = false;
 
 function loadConfig() {
   try {
-    return { ...DEFAULT_CONFIG, ...JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) };
+    const loaded = { ...DEFAULT_CONFIG, ...JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) };
+    const migrated = migrateShellPins(loaded.pins);
+    if (migrated.changed) {
+      loaded.pins = migrated.pins;
+      configNeedsSave = true;
+    }
+    return loaded;
   } catch {
     return { ...DEFAULT_CONFIG };
   }
@@ -321,7 +347,7 @@ const { iconFor, iconForExe, read: readIcon } = require('./lib/icons').createIco
 });
 
 async function refresh() {
-  const pins = config.pins.filter((p) => fs.existsSync(p.path));
+  const pins = config.pins.filter((p) => isShellUri(p.path) || fs.existsSync(p.path));
   const desk = scanDesktop();
   const withIcon = async (list) => Promise.all(list.map(async (i) => ({ name: i.name, path: i.path, kind: i.kind, icon: await iconFor(i) })));
   state = { pins: await withIcon(pins), desk: await withIcon(desk) };
@@ -392,7 +418,7 @@ function normalizeExeKey(p) {
 
 const pinExeKeyCache = new Map();
 function pinExeKey(pin) {
-  if (!pin || !pin.path) return '';
+  if (!pin || !pin.path || isShellUri(pin.path)) return '';
   if (pinExeKeyCache.has(pin.path)) return pinExeKeyCache.get(pin.path);
   let target = pin.path;
   if (path.extname(pin.path).toLowerCase() === '.lnk') {
@@ -410,8 +436,9 @@ function pinExeKey(pin) {
 function splitRunningWindows(wins) {
   const pins = state.pins || [];
   const pinKeys = pins.map((p) => ({
+    isShell: isShellUri(p.path),
     exeKey: pinExeKey(p),
-    nameLower: String(p.name || '').toLowerCase(),
+    nameLower: isShellUri(p.path) ? '' : String(p.name || '').toLowerCase(),
   }));
 
   const pinBuckets = new Map(); // pinIdx -> wins[]
@@ -420,9 +447,12 @@ function splitRunningWindows(wins) {
   for (const w of wins) {
     const wKey = normalizeExeKey(w.exePath);
     const wName = String(w.name || '').toLowerCase();
-    const matchIdx = pinKeys.findIndex(
-      (pk) => (pk.exeKey && wKey && pk.exeKey === wKey) || (pk.nameLower && wName && pk.nameLower === wName)
-    );
+    let matchIdx = pins.findIndex((p) => windowMatchesShellPin(p, w));
+    if (matchIdx === -1) {
+      matchIdx = pinKeys.findIndex(
+        (pk) => !pk.isShell && ((pk.exeKey && wKey && pk.exeKey === wKey) || (pk.nameLower && wName && pk.nameLower === wName))
+      );
+    }
     if (matchIdx !== -1) {
       if (!pinBuckets.has(matchIdx)) pinBuckets.set(matchIdx, []);
       pinBuckets.get(matchIdx).push(w);
@@ -438,11 +468,15 @@ function splitRunningWindows(wins) {
   const pinsRunning = {};
   for (const [idx, list] of pinBuckets) {
     const best = pickBest(list);
+    const exeKey = normalizeExeKey(best.exePath);
     pinsRunning[idx] = {
       id: best.id,
       ids: list.map((w) => w.id),
       windows: list.map((w) => ({ id: w.id, title: w.title || w.name, active: Boolean(w.active), minimized: Boolean(w.minimized) })),
       count: list.length,
+      name: best.name,
+      exeKey,
+      icon: best.icon,
       active: list.some((w) => w.active),
       minimized: list.every((w) => w.minimized),
       title: list.length > 1 ? list.map((w) => w.title || w.name).join('\n') : (best.title || best.name),
@@ -450,13 +484,17 @@ function splitRunningWindows(wins) {
   }
 
   const unpinned = [];
-  for (const [, list] of unpinnedBuckets) {
+  for (const [gKey, list] of unpinnedBuckets) {
     const best = pickBest(list);
-    const shortExplorer = list.length === 1 && normalizeExeKey(best.exePath) === 'explorer' && best.title
+    const exeKey = normalizeExeKey(best.exePath);
+    const shortExplorer = list.length === 1 && exeKey === 'explorer' && best.title
       ? best.title.replace(/\s*-\s*文件资源管理器$/i, '').trim().slice(0, 14) || best.name
       : best.name;
     unpinned.push({
       id: best.id,
+      groupKey: gKey,
+      exeKey,
+      appName: best.name,
       ids: list.map((w) => w.id),
       windows: list.map((w) => ({ id: w.id, title: w.title || w.name, active: Boolean(w.active), minimized: Boolean(w.minimized) })),
       count: list.length,
@@ -518,6 +556,7 @@ async function pollShellState() {
       lastWinSig = sig;
       windowsPayload = nextPayload;
       if (alive(panelWin)) panelWin.webContents.send('windows', windowsPayload);
+      if (winPickerVisible) syncWinPickerLive();
       refreshDockBackdrop();
     }
   } catch (e) {
@@ -867,7 +906,7 @@ function initCaptureApi() {
 }
 
 // 抓取胶囊本体（外扩 bleed 防止模糊边缘透黑）的后景缩略纹理并计算平均亮度
-function captureBackdropUnder(targetBounds) {
+function captureBackdropUnder(targetBounds, pad = WIN_PAD) {
   let hdcScreen = null;
   let hdcMem = null;
   let hbm = null;
@@ -880,10 +919,10 @@ function captureBackdropUnder(targetBounds) {
     const scrH = Math.round(d.bounds.height * s);
 
     const bleed = 24; // 逻辑像素外扩，匹配 CSS blur(22px) 溢出范围
-    const capX = targetBounds.x + WIN_PAD - bleed;
-    const capY = targetBounds.y + WIN_PAD - bleed;
-    const capW = targetBounds.width - WIN_PAD * 2 + bleed * 2;
-    const capH = targetBounds.height - WIN_PAD * 2 + bleed * 2;
+    const capX = targetBounds.x + pad - bleed;
+    const capY = targetBounds.y + pad - bleed;
+    const capW = targetBounds.width - pad * 2 + bleed * 2;
+    const capH = targetBounds.height - pad * 2 + bleed * 2;
 
     const sx = Math.max(0, Math.round(capX * s));
     const sy = Math.max(0, Math.round(capY * s));
@@ -1328,6 +1367,7 @@ function yieldDockToSystemTray() {
 }
 
 function hidePanel({ immediate = false } = {}) {
+  hideWinPicker({ immediate: true });
   focusPeeking = false;
   showSeq++;
   pendingShow = false;
@@ -1465,12 +1505,33 @@ function pollCursor() {
     if (panelWin.isMinimized()) panelWin.restore();
     if (onDesktop) {
       win32.ensureWindowAboveDesktop(panelWin.getNativeWindowHandle(), deskState.desktopHwnd);
+      if (winPickerVisible && alive(winPickerWin)) {
+        win32.ensureWindowAboveDesktop(winPickerWin.getNativeWindowHandle(), deskState.desktopHwnd);
+      }
     }
-    const inside = inRect(p, panelWin.getBounds(), 28) || inRect(p, hotZone());
+    if (winPickerVisible && !winPickerPinned) {
+      const overPicker =
+        (winPickerCardRect && inRect(p, winPickerCardRect, 14)) ||
+        (winPickerBridgeRect && inRect(p, winPickerBridgeRect, 6)) ||
+        (winPickerTriggerRect && inRect(p, winPickerTriggerRect, 6));
+      if (overPicker) {
+        winPickerLeaveStart = 0;
+      } else {
+        if (!winPickerLeaveStart) winPickerLeaveStart = Date.now();
+        if (Date.now() - winPickerLeaveStart >= 240) {
+          winPickerLeaveStart = 0;
+          hideWinPicker();
+        }
+      }
+    } else {
+      winPickerLeaveStart = 0;
+    }
+    const insidePicker = winPickerVisible && winPickerCardRect && inRect(p, winPickerCardRect, 18);
+    const inside = inRect(p, panelWin.getBounds(), 28) || inRect(p, hotZone()) || insidePicker;
     if (inside) armed = true;
 
     // 在桌面或智能常驻无遮挡时保持常驻；离开桌面、窗口遮挡或抽屉模式离场后自动收起
-    if (shouldAlwaysShowDock || inside || menuOpen) {
+    if (shouldAlwaysShowDock || inside || menuOpen || winPickerVisible) {
       leaveStart = 0;
     } else if (armed || (config.dockAlwaysVisible && shouldAutoHideForWindow)) {
       if (!leaveStart) leaveStart = Date.now();
@@ -1514,8 +1575,8 @@ function createWindows() {
     }
   });
   panelWin.on('blur', () => {
-    if (config.dockAlwaysVisible || isOnDesktopNow || focusPeeking) return;
-    if (!menuOpen && armed) setTimeout(() => { if (visible && !menuOpen && !isOnDesktopNow && alive(panelWin) && !inRect(screen.getCursorScreenPoint(), panelWin.getBounds(), 4)) hidePanel(); }, 120);
+    if (config.dockAlwaysVisible || isOnDesktopNow || focusPeeking || winPickerVisible) return;
+    if (!menuOpen && armed) setTimeout(() => { if (visible && !menuOpen && !winPickerVisible && !isOnDesktopNow && alive(panelWin) && !inRect(screen.getCursorScreenPoint(), panelWin.getBounds(), 4)) hidePanel(); }, 120);
   });
   panelWin.on('closed', () => { panelWin = null; });
 
@@ -1604,7 +1665,197 @@ function createWindows() {
   trayWin.on('blur', () => {
     if (!trayMenuOpen && trayVisible) setTimeout(() => { if (!trayMenuOpen && trayVisible) hideTrayPopup(); }, 100);
   });
-  trayWin.on('closed', () => { trayWin = null; });
+  trayWin.on('closed', () => { clearInterval(trayExitTimer); trayWin = null; });
+
+  // 创建底部 Dock 多窗口选择液态玻璃浮窗（同一应用打开多个窗口/文件夹时悬浮于图标正上方）
+  winPickerWin = new BrowserWindow({
+    x: Math.round(d.bounds.x + (d.bounds.width - (304 + PICKER_PAD * 2)) / 2),
+    y: d.bounds.y + d.bounds.height - 260,
+    width: 304 + PICKER_PAD * 2,
+    height: 160 + PICKER_PAD * 2,
+    show: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    backgroundColor: '#00000000',
+    title: 'Glass Window Picker',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+  });
+  winPickerWin.loadFile(path.join(__dirname, 'renderer', 'winpicker.html'));
+  winPickerWin.on('blur', () => {
+    if (!winPickerVisible) return;
+    setTimeout(() => {
+      if (!winPickerVisible || !alive(winPickerWin) || winPickerWin.isFocused()) return;
+      if (Date.now() - winPickerLastOpenedAt < 220) return;
+      const p = screen.getCursorScreenPoint();
+      const overTrigger = winPickerTriggerRect && inRect(p, winPickerTriggerRect, 4);
+      if (!overTrigger) hideWinPicker();
+    }, 100);
+  });
+  winPickerWin.on('closed', () => { winPickerWin = null; });
+}
+
+// ---------- 底部 Dock 多窗口选择浮窗逻辑 ----------
+function setWinPickerBoundsSafe(bounds) {
+  if (!alive(winPickerWin)) return;
+  const cur = winPickerWin.getBounds();
+  const sizeChanged = cur.width !== bounds.width || cur.height !== bounds.height;
+  if (sizeChanged) {
+    try { winPickerWin.setResizable(true); } catch {}
+  }
+  winPickerWin.setBounds({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
+  if (sizeChanged) {
+    try { winPickerWin.setResizable(false); } catch {}
+  }
+}
+
+function captureWinPickerBackdrop(bounds) {
+  if (nativeTheme.prefersReducedTransparency) return null;
+  let excludedHwnd = null;
+  try {
+    if (alive(winPickerWin) && winPickerWin.isVisible()) {
+      excludedHwnd = winPickerWin.getNativeWindowHandle();
+      win32.setWindowCaptureExcluded(excludedHwnd, true);
+    }
+    return captureBackdropUnder(bounds, PICKER_PAD);
+  } finally {
+    if (excludedHwnd) win32.setWindowCaptureExcluded(excludedHwnd, false);
+  }
+}
+
+function showWinPicker(req, { pinned = false, focus = false } = {}) {
+  if (!alive(winPickerWin) || !alive(panelWin) || !visible || menuOpen) return;
+  const group = resolveWindowGroup(windowsPayload, req && req.groupKey, state.pins);
+  if (!group) {
+    hideWinPicker();
+    return;
+  }
+  clearTimeout(winPickerHoverTimer);
+  winPickerHoverTimer = null;
+  clearTimeout(winPickerHideTimer);
+  winPickerHideTimer = null;
+  winPickerLeaveStart = 0;
+
+  const pb = panelWin.getBounds();
+  const anchorScreenX = pb.x + (Number(req.anchorX) || Math.round(pb.width / 2));
+  const dockTopY = pb.y + WIN_PAD;
+  const layout = computeWinPickerBounds({
+    anchorX: anchorScreenX,
+    dockTopY,
+    workArea: dockArea(),
+    itemCount: group.windows.length,
+    pad: PICKER_PAD,
+  });
+
+  winPickerGroupKey = group.groupKey;
+  winPickerPinned = Boolean(pinned);
+  winPickerAnchorScreenX = anchorScreenX;
+  winPickerCardRect = layout.cardRect;
+  const tr = req.tileRect || { left: (req.anchorX || 0) - 36, top: WIN_PAD + 12, width: 72, height: 60 };
+  winPickerTriggerRect = {
+    x: pb.x + tr.left,
+    y: pb.y + tr.top,
+    width: tr.width,
+    height: tr.height,
+  };
+  // 悬停桥接走廊：连接触发图标顶部到浮窗底边，鼠标垂直/微斜上移进入浮窗时绝不中途收起
+  const bridgeW = Math.max(winPickerTriggerRect.width + 36, 128);
+  winPickerBridgeRect = {
+    x: Math.round(anchorScreenX - bridgeW / 2),
+    y: layout.cardRect.y + layout.cardRect.height - 4,
+    width: bridgeW,
+    height: Math.max(16, winPickerTriggerRect.y + winPickerTriggerRect.height - (layout.cardRect.y + layout.cardRect.height) + 8),
+  };
+
+  setWinPickerBoundsSafe(layout);
+  const snap = captureWinPickerBackdrop(layout);
+  if (snap) {
+    winPickerLight = winPickerLight ? snap.lum >= 0.42 : snap.lum > 0.50;
+    winPickerWin.webContents.send('win-picker-backdrop-image', snap.url);
+    winPickerWin.webContents.send('win-picker-backdrop', winPickerLight);
+  } else {
+    winPickerWin.webContents.send('win-picker-backdrop-image', '');
+    winPickerWin.webContents.send('win-picker-backdrop', backdropLight);
+  }
+
+  winPickerData = {
+    ...group,
+    originX: layout.originX,
+    focusFirst: Boolean(focus && req.trigger === 'keyboard'),
+  };
+  winPickerWin.webContents.send('win-picker-data', winPickerData);
+  winPickerVisible = true;
+  winPickerLastOpenedAt = Date.now();
+  winPickerSeq++;
+  if (focus) winPickerWin.show();
+  else winPickerWin.showInactive();
+  winPickerWin.setAlwaysOnTop(true, 'pop-up-menu');
+  winPickerWin.webContents.send('win-picker-visible', true);
+}
+
+function hideWinPicker({ immediate = false, restoreFocus = false } = {}) {
+  clearTimeout(winPickerHoverTimer);
+  winPickerHoverTimer = null;
+  clearTimeout(winPickerHideTimer);
+  winPickerHideTimer = null;
+  winPickerLeaveStart = 0;
+  const seq = ++winPickerSeq;
+  if (!alive(winPickerWin)) {
+    winPickerVisible = false;
+    winPickerPinned = false;
+    winPickerGroupKey = '';
+    return;
+  }
+  const wasVisible = winPickerVisible;
+  winPickerVisible = false;
+  winPickerPinned = false;
+  winPickerGroupKey = '';
+  winPickerCardRect = null;
+  winPickerTriggerRect = null;
+  winPickerBridgeRect = null;
+  if (wasVisible) winPickerWin.webContents.send('win-picker-visible', false);
+  if (immediate) {
+    if (winPickerWin.isVisible()) winPickerWin.hide();
+  } else if (wasVisible) {
+    winPickerHideTimer = setTimeout(() => {
+      if (seq === winPickerSeq && !winPickerVisible && alive(winPickerWin)) winPickerWin.hide();
+    }, 150);
+  }
+  if (restoreFocus && alive(panelWin) && visible) {
+    panelWin.focus();
+  }
+}
+
+function syncWinPickerLive() {
+  if (!winPickerVisible || !winPickerGroupKey || !alive(winPickerWin) || !alive(panelWin)) return;
+  const group = resolveWindowGroup(windowsPayload, winPickerGroupKey, state.pins);
+  if (!group) {
+    hideWinPicker();
+    return;
+  }
+  const prevCount = winPickerData && Array.isArray(winPickerData.windows) ? winPickerData.windows.length : 0;
+  let originX = winPickerData ? winPickerData.originX : 152;
+  if (group.windows.length !== prevCount) {
+    const dockTopY = panelWin.getBounds().y + WIN_PAD;
+    const layout = computeWinPickerBounds({
+      anchorX: winPickerAnchorScreenX,
+      dockTopY,
+      workArea: dockArea(),
+      itemCount: group.windows.length,
+      pad: PICKER_PAD,
+    });
+    winPickerCardRect = layout.cardRect;
+    originX = layout.originX;
+    setWinPickerBoundsSafe(layout);
+  }
+  winPickerData = { ...group, originX, focusFirst: false };
+  winPickerWin.webContents.send('win-picker-data', winPickerData);
 }
 
 // ---------- 自绘液态玻璃托盘浮窗逻辑 ----------
@@ -1652,8 +1903,10 @@ function scanTrayAppsAsync() {
               return { ...it, name, icon };
             })
           );
-          trayItems = enriched;
-          resolve(enriched);
+          // 扫描和图标读取期间应用可能已退出，只有核对过的结果才能覆盖缓存。
+          updateTrayItems(enriched);
+          trayCacheReady = true;
+          resolve(trayItems);
         } catch {
           resolve(trayItems);
         }
@@ -1679,30 +1932,47 @@ function trayPopupBounds(count) {
   };
 }
 
-// 仅在浮窗已显示时原位更新列表，绝不重复抓后景（避免把自己截进背景造成越退越白/叠层）
-async function refreshTrayPopupItems() {
-  if (!alive(trayWin) || !trayVisible) return;
-  const prevSig = trayItems.map((x) => `${x.base}:${x.pid}`).join(',');
-  const items = await scanTrayAppsAsync();
-  if (!alive(trayWin) || !trayVisible) return;
-  const nextSig = items.map((x) => `${x.base}:${x.pid}`).join(',');
-  if (nextSig !== prevSig) {
-    trayPopupSeq++;
-    cancelTrayLookup();
-    const b = trayPopupBounds(items.length);
-    trayWin.setBounds(b);
-    trayWin.webContents.send('tray-items', items);
+// 托盘可见时只按一份 PID 快照清理缓存，不重扫注册表、不读取图标或重新截取后景。
+function updateTrayItems(items = trayItems) {
+  const live = items.length ? win32.runningPids() : null;
+  if (live && items.some(it => !live.has(it.pid))) {
+    const remaining = [];
+    for (const it of items) {
+      if (live.has(it.pid)) {
+        remaining.push(it);
+        continue;
+      }
+      // 多进程应用的首个 PID 可能只是辅助进程。保留旧对象以便检测 PID 变化并刷新点击目标。
+      const pids = it.pids?.filter(pid => live.has(pid));
+      if (pids?.length) remaining.push({ ...it, pid: pids[0], pids });
+    }
+    items = remaining;
   }
+  if (items === trayItems) return;
+  const previous = trayItems;
+  trayItems = items;
+  if (!trayVisible || !alive(trayWin)) return;
+  if (previous.length === items.length && items.every((it, i) =>
+    it.base === previous[i].base && it.pid === previous[i].pid)) return;
+  trayPopupSeq++;
+  cancelTrayLookup();
+  if (previous.length !== items.length) trayWin.setBounds(trayPopupBounds(items.length));
+  trayWin.webContents.send('tray-items', items);
 }
 
 async function showTrayPopup() {
+  hideWinPicker({ immediate: true });
   if (!alive(trayWin)) return;
   if (trayVisible && trayWin.isVisible()) {
-    return refreshTrayPopupItems();
+    updateTrayItems();
+    return scanTrayAppsAsync();
   }
   // 0 延迟秒开：若后台预热缓存已有数据，立即弹出浮窗，再异步无感核对最新变化
   const seq = ++trayPopupSeq;
-  const items = trayItems.length ? trayItems : await scanTrayAppsAsync();
+  const warm = trayCacheReady;
+  if (warm) updateTrayItems();
+  else await scanTrayAppsAsync();
+  const items = trayItems;
   if (seq !== trayPopupSeq || !alive(trayWin) || (dockSuppressed && !topbarEnabled())) return;
   const b = trayPopupBounds(items.length);
   trayWin.setBounds(b);
@@ -1725,8 +1995,10 @@ async function showTrayPopup() {
   trayWin.setAlwaysOnTop(true, 'pop-up-menu');
   trayWin.webContents.send('tray-visible', true);
 
-  // 弹出后在后台静默刷新一次，确保刚启停的软件即时同步
-  refreshTrayPopupItems();
+  // 只有浮窗可见时检查退出。原生菜单会关闭浮窗，重开前也会核对缓存。
+  clearInterval(trayExitTimer);
+  trayExitTimer = setInterval(updateTrayItems, 150);
+  if (warm) scanTrayAppsAsync();
 }
 
 function hideTrayPopup() {
@@ -1734,6 +2006,8 @@ function hideTrayPopup() {
   trayPopupSeq++;
   if (!alive(trayWin) || !trayVisible) return;
   trayVisible = false;
+  clearInterval(trayExitTimer);
+  trayExitTimer = null;
   trayLastHiddenAt = Date.now();
   topbarStatus.trayVisible = false;
   sendTopbarStatus();
@@ -1757,6 +2031,16 @@ function toggleTrayPopup() {
 // - 若目标后台进程本身已在高权限运行，则直接同权限唤起，确保单实例 IPC 正常通信。
 function openPathSafe(targetPath, matchPid = 0, onErr = null) {
   if (!targetPath) return;
+  if (isShellUri(targetPath)) {
+    try {
+      const child = spawn('explorer.exe', [targetPath], { detached: true, stdio: 'ignore' });
+      child.on('error', (err) => onErr && onErr(err.message));
+      child.unref();
+    } catch (e) {
+      if (onErr) onErr(e.message);
+    }
+    return;
+  }
   const selfElevated = win32.isProcessElevated(process.pid) === true;
   const targetElevated = matchPid ? win32.isProcessElevated(matchPid) : false;
   const useExplorer =
@@ -1874,6 +2158,10 @@ function activateViaRelaunch(targetPath, exeKey, onErr = null) {
 
 function openOrWakePath(targetPath, onErr = null) {
   if (!targetPath) return;
+  if (isShellUri(targetPath)) {
+    openPathSafe(targetPath, 0, onErr);
+    return;
+  }
   const exeKey = resolveShortcutExeKey(targetPath);
   // 应用已在运行：优先把（可能藏在托盘里的）主窗口唤到前台；单实例应用二次启动往往毫无反应
   if (exeKey && win32.isBaseRunning(exeKey)) {
@@ -2079,6 +2367,7 @@ function revealTarget(p) {
 }
 
 function popup(template, pos, targetWin = panelWin) {
+  hideWinPicker({ immediate: true });
   menuOpen = true;
   topbarMenuOpen = targetWin === topbarWin;
   const opts = {
@@ -2238,9 +2527,9 @@ ipcMain.on('context', (_e, info) => {
             {
               label: '固定到常用',
               click: () => {
-                const fileName = path.basename(info.exePath);
-                if (!config.pins.some((p) => p.path.toLowerCase() === info.exePath.toLowerCase())) {
-                  config.pins.push({ name: info.name || path.basename(info.exePath, '.exe'), fileName, path: info.exePath, kind: 'app' });
+                const entry = resolveRunningPin(info);
+                if (!config.pins.some((p) => p.path.toLowerCase() === entry.path.toLowerCase())) {
+                  config.pins.push(entry);
                   saveConfig();
                   pinExeKeyCache.clear();
                   refresh();
@@ -2275,7 +2564,7 @@ ipcMain.on('context', (_e, info) => {
       : [{ label: '打开', click: () => { openOrWakePath(p.path); hidePanelAfterAction(); } }];
     popup([
       ...runActions,
-      { label: '打开所在位置', click: () => revealTarget(p.path) },
+      ...(!isShellUri(p.path) ? [{ label: '打开所在位置', click: () => revealTarget(p.path) }] : []),
       { type: 'separator' },
       ...(config.pins.length > 1 ? [{ label: '移动位置', submenu: [
         { label: '向左移', enabled: i > 0, click: () => movePin(-1) },
@@ -2349,6 +2638,109 @@ ipcMain.on('focus-window-group', (_e, ids) => {
   hidePanelAfterAction();
 });
 ipcMain.on('hide', () => { manualHidden = true; hidePanel(); });
+
+// 底部 Dock 多窗口选择浮窗 IPC
+ipcMain.handle('win-picker-get-data', () => winPickerData);
+ipcMain.on('win-picker-hover', (_e, req) => {
+  if (!req || !req.groupKey || !visible || menuOpen) return;
+  clearTimeout(winPickerHoverTimer);
+  winPickerHoverTimer = null;
+  if (winPickerVisible && winPickerGroupKey === req.groupKey) {
+    winPickerLeaveStart = 0;
+    return;
+  }
+  // 正在悬停浏览其他分组时无缝切换；首次悬停略微延迟 160ms 避免快速划过底栏误闪
+  const delay = winPickerVisible && !winPickerPinned ? 70 : 160;
+  winPickerHoverTimer = setTimeout(() => {
+    winPickerHoverTimer = null;
+    if (visible && !menuOpen) showWinPicker(req, { pinned: false, focus: false });
+  }, delay);
+});
+ipcMain.on('win-picker-leave', (_e, groupKey) => {
+  clearTimeout(winPickerHoverTimer);
+  winPickerHoverTimer = null;
+  // 鼠标移到其他单窗口图标上时，若当前是悬停态浮窗则加快收起
+  if (!groupKey && winPickerVisible && !winPickerPinned) {
+    hideWinPicker();
+  }
+});
+ipcMain.on('win-picker-show', (_e, req) => {
+  if (!req || !req.groupKey || !visible) return;
+  clearTimeout(winPickerHoverTimer);
+  winPickerHoverTimer = null;
+  if (winPickerVisible && winPickerGroupKey === req.groupKey) {
+    if (!winPickerPinned) {
+      // 刚通过悬停预览浮出，点击图标则转为固定展开并允许键盘操作（不立刻闪关）
+      winPickerPinned = true;
+      winPickerLastOpenedAt = Date.now();
+      if (alive(winPickerWin)) {
+        winPickerWin.show();
+        if (req.trigger === 'keyboard' && winPickerData) {
+          winPickerWin.webContents.send('win-picker-data', { ...winPickerData, focusFirst: true });
+        }
+      }
+      return;
+    }
+    if (Date.now() - winPickerLastOpenedAt > 220) {
+      hideWinPicker();
+      return;
+    }
+  }
+  showWinPicker(req, { pinned: true, focus: true });
+});
+ipcMain.on('win-picker-hide', (_e, opts) => {
+  hideWinPicker(opts || {});
+});
+ipcMain.on('win-picker-activate', (_e, id) => {
+  if (!id) return;
+  hideWinPicker({ immediate: true });
+  const w = runningWindows.find((x) => x.id === id);
+  const wKey = w ? normalizeExeKey(w.exePath) : '';
+  if (w && w.minimized && (wKey === 'weixin' || wKey === 'wechat') && win32.wakeWeChatFromTray(w.pid)) {
+    setTimeout(pollShellState, 220);
+  } else {
+    win32.focusOrToggleWindow(id, true);
+    setTimeout(pollShellState, 160);
+  }
+  hidePanelAfterAction();
+});
+ipcMain.on('win-picker-activate-all', (_e, ids) => {
+  const list = Array.isArray(ids) ? ids.filter(Boolean) : [];
+  if (!list.length) return;
+  hideWinPicker({ immediate: true });
+  // 倒序激活，使列表第一项最终落在最前，同时把组内所有窗口都还原并前置
+  for (let i = list.length - 1; i >= 0; i--) {
+    win32.focusOrToggleWindow(list[i], true);
+  }
+  setTimeout(pollShellState, 220);
+  hidePanelAfterAction();
+});
+ipcMain.on('win-picker-close', (_e, id) => {
+  if (!id) return;
+  win32.closeWindow(id);
+  // 乐观移除，零延迟更新列表；随后由轮询与真实窗口状态同步
+  if (winPickerVisible && winPickerData && Array.isArray(winPickerData.windows)) {
+    const remaining = winPickerData.windows.filter((w) => w.id !== id);
+    if (remaining.length < 2) {
+      hideWinPicker();
+    } else if (alive(winPickerWin) && alive(panelWin)) {
+      const dockTopY = panelWin.getBounds().y + WIN_PAD;
+      const layout = computeWinPickerBounds({
+        anchorX: winPickerAnchorScreenX,
+        dockTopY,
+        workArea: dockArea(),
+        itemCount: remaining.length,
+        pad: PICKER_PAD,
+      });
+      winPickerCardRect = layout.cardRect;
+      setWinPickerBoundsSafe(layout);
+      winPickerData = { ...winPickerData, windows: remaining, originX: layout.originX, focusFirst: false };
+      winPickerWin.webContents.send('win-picker-data', winPickerData);
+    }
+  }
+  setTimeout(pollShellState, 180);
+  setTimeout(pollShellState, 420);
+});
 
 // 顶部三段式胶囊栏 IPC
 ipcMain.handle('topbar-get-status', () => topbarStatus);
@@ -2452,7 +2844,10 @@ function buildTrayContextMenu(it, info) {
     {
       label: `强制退出「${it.name}」进程`,
       click: () => {
-        const done = () => setTimeout(() => refreshTrayPopupItems(), 420);
+        const done = () => {
+          updateTrayItems();
+          pollShellState();
+        };
         const safeExe = String(it.exeName || '').replace(/[^a-zA-Z0-9._ -]/g, '');
         execFile('taskkill.exe', ['/F', '/IM', safeExe, '/T'], { windowsHide: true }, (err) => {
           if (!err) return done();
@@ -2544,7 +2939,11 @@ ipcMain.on('tray-context', (event, info) => {
 // ---------- 启动 ----------
 app.whenReady().then(async () => {
   log('ready');
-  initDefaultPins();
+  if (!IS_SELFTEST && configNeedsSave) {
+    configNeedsSave = false;
+    saveConfig();
+  }
+  if (!IS_SELFTEST) initDefaultPins();
   log('pins', config.pins.length);
   if (!IS_SELFTEST && config.hideNativeTaskbar) {
     win32.setNativeTaskbarHidden(true);
@@ -2578,10 +2977,54 @@ app.whenReady().then(async () => {
   if (!IS_SELFTEST && (process.argv.includes('--show') || config.dockAlwaysVisible)) {
     setTimeout(() => showPanel(false), 450);
   }
-  if (process.argv.includes('--selftest-tray')) selfTestTray();
+  if (process.argv.includes('--selftest-picker')) selfTestPicker();
+  else if (process.argv.includes('--selftest-tray')) selfTestTray();
   else if (process.argv.includes('--selftest-topbar')) selfTestTopbar();
   else if (process.argv.includes('--selftest')) selfTest();
 });
+
+// 多窗口选择浮窗离屏自检
+function selfTestPicker() {
+  const out = process.argv.find((a) => a.startsWith('--out='))?.slice(6) || path.join(DATA_DIR, 'selftest-picker.png');
+  setTimeout(() => app.exit(3), 15000);
+  const mockData = {
+    groupKey: 'unpinned:explorer',
+    appName: '资源管理器',
+    exeKey: 'explorer',
+    icon: '',
+    originX: 152,
+    windows: [
+      { id: '101', title: '开发 - 文件资源管理器', displayTitle: '开发', active: true, minimized: false },
+      { id: '102', title: '周报 - 文件资源管理器', displayTitle: '周报', active: false, minimized: false },
+      { id: '103', title: 'Glass Dock - 文件资源管理器', displayTitle: 'Glass Dock', active: false, minimized: true },
+    ],
+  };
+  const b = computeWinPickerBounds({
+    anchorX: 500,
+    dockTopY: 600,
+    workArea: { x: 0, y: 0, width: 1280, height: 720 },
+    itemCount: mockData.windows.length,
+    pad: PICKER_PAD,
+  });
+  const off = new BrowserWindow({ width: b.width, height: b.height, show: false, frame: false, webPreferences: { offscreen: true, preload: path.join(__dirname, 'preload.js') } });
+  off.loadFile(path.join(__dirname, 'renderer', 'winpicker.html'));
+  off.webContents.once('did-finish-load', () => {
+    const isLight = process.argv.includes('--light');
+    off.webContents.insertCSS(
+      isLight
+        ? 'html{background:radial-gradient(circle at 18% 25%,#38bdf8,transparent 50%),radial-gradient(circle at 84% 25%,#f472b6,transparent 50%),linear-gradient(135deg,#bae6fd,#e0e7ff,#fce7f3)!important}'
+        : 'html{background:radial-gradient(circle at 18% 25%,#0ea5e9,transparent 50%),radial-gradient(circle at 84% 25%,#ec4899,transparent 50%),linear-gradient(135deg,#0f172a,#1e1b4b)!important}'
+    );
+    off.webContents.send('win-picker-backdrop', isLight);
+    off.webContents.send('win-picker-data', mockData);
+    off.webContents.send('win-picker-visible', true);
+  });
+  setTimeout(async () => {
+    const img = await off.webContents.capturePage();
+    fs.writeFileSync(out, img.toPNG());
+    app.quit();
+  }, 1200);
+}
 
 // 自绘托盘浮窗离屏自检
 async function selfTestTray() {
@@ -2717,6 +3160,9 @@ app.on('before-quit', () => {
   clearInterval(topbarBgTimer);
   clearInterval(layoutWatchTimer);
   clearInterval(trayWarmTimer);
+  clearInterval(trayExitTimer);
+  clearTimeout(winPickerHoverTimer);
+  clearTimeout(winPickerHideTimer);
   clearTimeout(animTimer);
   restoreNativeTaskbarOnExit();
 });

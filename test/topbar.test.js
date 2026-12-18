@@ -33,6 +33,7 @@ function fixture(saved = {}) {
     return state.worker;
   } };
   const win32 = {
+    runningPids: () => state.live,
     hasVisibleTray: () => !!state.systemTray,
     isTrayPreviewActive: () => !!state.preview,
     previewSystemTray(beforeShow) {
@@ -52,10 +53,15 @@ function fixture(saved = {}) {
   const modules = {
     electron: { app, Menu, screen, ipcMain, globalShortcut, utilityProcess, nativeTheme: { prefersReducedTransparency: true } }, path, './lib/win32-shell': win32,
     './lib/updates': require('../lib/updates'), './lib/icons': require('../lib/icons'),
+    './lib/window-picker': require('../lib/window-picker'),
+    './lib/shell-targets': require('../lib/shell-targets'),
     fs: { readFileSync: () => JSON.stringify(state.saved), mkdirSync() {}, existsSync: () => true,
       readdirSync: () => [{ name: 'Example.txt' }], statSync: () => ({ isDirectory: () => false }),
       writeFileSync: (_, data) => { state.saved = JSON.parse(data); } },
-    child_process: { spawn() {
+    child_process: { execFile(file, args, opts, cb) {
+      if (args.includes('-File')) state.scan = cb;
+      else state.exitDone = cb;
+    }, spawn() {
       const proc = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), kill() { this.stopped = true; } });
       state.watchers.push(proc);
       return proc;
@@ -69,12 +75,20 @@ function fixture(saved = {}) {
   state.dock = true;
   const handle = { isDestroyed: () => false, isVisible: () => state.handle, webContents: { send() {} },
     hide() { state.handle = false; }, showInactive() { state.handle = true; } };
-  const tray = { isDestroyed: () => false, isFocused: () => !state.blurred, webContents: { send() {} }, hide() {} };
+  state.frames = [];
+  const tray = { isDestroyed: () => false, isFocused: () => !state.blurred, isVisible: () => state.trayShown,
+    show() { state.trayShown = true; }, hide() { state.trayShown = false; }, setAlwaysOnTop() {},
+    setBounds(bounds) { state.trayBounds = bounds; },
+    webContents: { send(channel, data) {
+      if (channel === 'tray-items') state.frames.push(Array.from(data, item => item.pid));
+    } } };
   const panel = { isVisible: () => state.dock, setBounds() {}, webContents: { send() {} }, setAlwaysOnTop() {},
     showInactive() { state.dock = true; }, show() { state.dock = true; }, hide() { state.dock = false; }, isDestroyed: () => false, getBounds: () => bounds, isMinimized: () => false, getNativeWindowHandle() {} };
   const context = vm.createContext({ require: id => modules[id], __dirname: root, console: { warn() {} },
     process: { env: {}, argv: [], on() {} }, setTimeout: (fn, ms) => { timers.push({ fn, ms }); },
-    clearInterval() {}, setInterval() {}, clearTimeout() {}, top, panel, tray, handle, desktopState: state });
+    clearInterval(id) { if (id === 150) state.checkExits = null; },
+    setInterval(fn, ms) { if (ms === 150) state.checkExits = fn; return ms; },
+    clearTimeout() {}, top, panel, tray, handle, desktopState: state });
   vm.runInContext(source, context);
   vm.runInContext(`topbarWin = top; panelWin = panel; handleWin = handle; visible = true; reducedMotion = true;
     registerBarShortcuts();
@@ -379,6 +393,60 @@ test('unmatched, Shift, and ignored tray clicks fall back, stale events do not',
     if (['blurred', 'dismissed', 'stale'].includes(mode)) assert.equal(s.menu, null);
     else assert.equal(s.menu[0].label, '打开「Example」');
   }
+});
+
+test('force quit removes the item immediately, but a cancelled exit keeps it', () => {
+  for (const cancelled of [true, false]) {
+    const s = fixture();
+    s.tray('simple', { simple: true });
+    s.live = new Set([4]);
+    s.menu.at(-1).click();
+    assert.deepEqual(s.frames, []);
+    if (cancelled) s.exitDone(new Error('denied'));
+    else s.live.clear();
+    s.exitDone(null);
+    assert.deepEqual(s.frames, cancelled ? [] : [[]]);
+    assert.equal(s.run('trayItems.length'), cancelled ? 1 : 0);
+    assert.equal(s.scan, undefined);
+  }
+});
+
+test('a warm popup prunes exits before painting and an older scan cannot resurrect a dead process', async () => {
+  const s = fixture();
+  s.live = new Set([4, 8]);
+  s.run('trayWin = tray; trayCacheReady = true; trayItems = [{base:"demo",pid:4,pids:[4,8]},{base:"old",pid:7}]');
+  await s.run('showTrayPopup()');
+  assert.deepEqual(s.frames, [[4]]);
+  s.checkExits();
+  s.live = null;
+  s.checkExits();
+  assert.equal(s.frames.length, 1);
+  s.live = new Set([8]);
+  s.checkExits();
+  assert.equal(s.run('trayItems[0].pid'), 8);
+  s.live.clear();
+  s.checkExits();
+  assert.deepEqual(s.frames, [[4], [8], []]);
+  const scan = s.run('trayScanPromise');
+  await s.scan(null, JSON.stringify([{base:'demo',pid:4,pids:[4,8]}]));
+  await scan;
+  assert.equal(s.run('trayItems.length'), 0);
+  assert.equal(s.frames.length, 3);
+  s.run('hideTrayPopup()');
+  assert.equal(s.checkExits, null);
+  await s.run('showTrayPopup()');
+  assert.deepEqual(s.frames.at(-1), []);
+});
+
+test('reopening after a native menu rejects cached exited apps even with the popup hidden', async () => {
+  const s = fixture();
+  s.live = new Set([4]);
+  s.tray('opened');
+  s.tick(90);
+  s.live.clear();
+  await s.run('trayCacheReady = true; showTrayPopup()');
+  assert.deepEqual(s.frames, [[]]);
+  assert.equal(s.run('trayItems.length'), 0);
 });
 
 test('tray protocols distinguish Qt v4 coordinates and legacy icon IDs', () => {

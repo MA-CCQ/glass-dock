@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <link rel="stylesheet" href="winpicker.css" />
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="picker-folder-back" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#facc15" />
+        <stop offset="100%" stop-color="#d97706" />
+      </linearGradient>
+      <linearGradient id="picker-folder-front" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#fde047" />
+        <stop offset="100%" stop-color="#f59e0b" />
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <div id="card" class="card" role="dialog" aria-label="选择已打开的窗口">
+    <div class="backdrop-layer" aria-hidden="true">
+      <img id="backdropImg" class="backdrop-img" alt="" />
+    </div>
+    <div class="glass-tint" aria-hidden="true"></div>
+    <div class="sheen" aria-hidden="true"></div>
+    <div class="rim" aria-hidden="true"></div>
+
+    <div class="content">
+      <header class="header">
+        <div class="header-app">
+          <span id="appIcon" class="app-icon" aria-hidden="true"></span>
+          <span id="appTitle" class="title"></span>
+          <span id="countText" class="count"></span>
+        </div>
+        <button id="showAllBtn" class="header-btn" type="button" title="还原并前置全部窗口">全部显示</button>
+      </header>
+
+      <div id="list" class="list" focusgroup="menu nomemory" aria-label="已打开窗口列表"></div>
+    </div>
+  </div>
+  <script src="winpicker.js"></script>
+</body>
+</html>
