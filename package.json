@@ -3,8 +3,25 @@
   "productName": "Glass Dock",
   "version": "1.5.0",
   "private": true,
-  "author": "BBin",
-  "description": "Liquid Glass desktop shell: top capsule status bar + magnifier Dock",
+  "license": "MIT",
+  "author": "MA-CCQ",
+  "description": "Liquid Glass desktop shell for Windows 10/11: top Dynamic Island status bar + magnifier Dock",
+  "homepage": "https://github.com/MA-CCQ/glass-dock#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MA-CCQ/glass-dock.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MA-CCQ/glass-dock/issues"
+  },
+  "keywords": [
+    "electron",
+    "windows",
+    "dock",
+    "taskbar",
+    "liquid-glass",
+    "desktop-shell"
+  ],
   "main": "main.js",
   "scripts": {
     "start": "electron .",

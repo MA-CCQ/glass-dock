@@ -1,18 +1,38 @@
 # Glass Dock
 
-适用于 Windows 10 / 11 x64 的液态玻璃桌面工具。顶部状态栏显示时间、媒体、CPU、内存和网络，底部 Dock 用于切换窗口、启动应用和打开桌面文件。
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0078D6.svg)](https://github.com/MA-CCQ/glass-dock/releases/latest)
+[![Release](https://img.shields.io/github/v/release/MA-CCQ/glass-dock)](https://github.com/MA-CCQ/glass-dock/releases/latest)
 
-**[下载最新正式版](https://github.com/MA-CCQ/glass-dock/releases/latest)** · [全部版本](https://github.com/MA-CCQ/glass-dock/releases)
+适用于 Windows 10 / 11 (x64) 的开源液态玻璃桌面壳（Electron + Win32 FFI `koffi`）。顶部液态玻璃胶囊状态栏集成时间/农历日历、媒体播放、CPU/内存/网络监控与全局搜索；底部凸面放大镜 Dock 用于启动常用应用、预览切换多窗口与实时访问桌面文件。
 
-日常使用选择 `-x64-setup.exe`，免安装试用选择 `-portable.exe`。`-Share.zip` 包含以上两种程序和中文使用说明。程序未签名，请核对发布来源及 `SHA256SUMS.txt`。可以在 PowerShell 中运行 `Get-FileHash 文件路径 -Algorithm SHA256` 核对。
+---
 
-首次运行会隐藏 Windows 原生任务栏。右键顶栏或底栏空白处，选择「退出 Glass Dock」即可退出并恢复。
+## 下载 v1.5.0
 
-## 更新
+**[下载安装版](https://github.com/MA-CCQ/glass-dock/releases/download/v1.5.0/Glass-Dock-1.5.0-x64-setup.exe)** · **[下载便携版](https://github.com/MA-CCQ/glass-dock/releases/download/v1.5.0/Glass-Dock-1.5.0-portable.exe)** · **[完整压缩包](https://github.com/MA-CCQ/glass-dock/releases/download/v1.5.0/Glass-Dock-1.5.0-Share.zip)** · [最新正式版](https://github.com/MA-CCQ/glass-dock/releases/latest) · [历史版本](https://github.com/MA-CCQ/glass-dock/releases) · [更新日志](CHANGELOG.md)
 
-可在「设置 → 启动与更新」中手动检查更新、开启/关闭自动检查，或导入/导出配置。软件启动 30 秒后及每 12 小时向 GitHub 查询正式版，全屏时跳过自动检查。v1.5.0 起支持应用内直接下载安装包并自动校验 SHA256，也可选择前往发布页下载；下载完成后退出旧版再安装或替换便携版即可。
+日常使用推荐安装版（`-x64-setup.exe`），免安装试用选择便携版（`-portable.exe`），两种版本共用配置。当前程序未签名，请核对下载来源，并在 PowerShell 中运行 `Get-FileHash 文件路径 -Algorithm SHA256` 与 [SHA256SUMS.txt](https://github.com/MA-CCQ/glass-dock/releases/download/v1.5.0/SHA256SUMS.txt) 比对。
 
-## 使用
+> 首次运行会隐藏 Windows 原生任务栏并展示 3 步欢迎引导。要恢复任务栏，右键顶栏或底栏空白处选择「退出 Glass Dock」即可自动恢复。
+
+---
+
+## 核心特性
+
+- **液态玻璃顶栏与底栏**：实时采样背后桌面/窗口画面做高斯模糊渲染，支持暗/亮自适应与自定义玻璃强度、强调色。
+- **底部放大镜 Dock 与拖拽编排**：常用应用原位运行指示、桌面文件实时同步、支持鼠标左右拖拽重排（`Alt + ←/→`）、向上拖出取消固定、直接拖入桌面或系统文件固定，支持回收站等系统目录。
+- **多窗口缩略图预览画廊**：同一应用或资源管理器打开多个窗口时，悬停或点击即可查看实时截图缩略图，支持点选切换、单窗口关闭与全部显示。
+- **系统性能与媒体详情浮窗**：顶栏显示微型专辑封面与进度条；点击 CPU/内存或正在播放区域展开双标签浮窗，查看实时网络速率、Top 6 进程与大封面播放控制。
+- **农历月历与日程提醒**：点击顶栏时间展开液态玻璃月历与当日提醒，支持系统通知与专注模式勿扰。
+- **Spotlight 全局搜索（`Alt + Space`）**：快速检索运行中窗口、常用应用、桌面文件、开始菜单与快捷操作。
+- **多显示器与全屏避让**：支持主屏、跟随鼠标所在屏或指定显示器，任意显示器全屏游戏/视频时自动避让。
+- **后台托盘接管、专注模式与可视化设置**：支持在线录制快捷键与冲突检测、外观细调、配置导入/导出以及应用内更新下载与 SHA256 自动校验。
+
+---
+
+## 常用操作
+
 | 操作 | 效果 |
 | --- | --- |
 | 鼠标移到屏幕底边中央 | 呼出自动收起的底栏 |
@@ -33,23 +53,53 @@
 | 设置 → 托盘与桌面 | 选择右键菜单、管理桌面图标、打开桌面或新建文件夹 |
 | 滚轮（桌面区） | 左右翻看 |
 
-- **常用区**：固定常用应用及文件夹。
-- **桌面区**：实时同步桌面（含公共桌面）。新建的文件夹/文件会出现在最前面，并闪几下提示。
-- 全屏游戏 / 全屏视频时，感应条和面板不会出现，避免误触。
+> **让桌面只剩壁纸**：右键桌面 → 查看 → 取消勾选「显示桌面图标」。文件照样放在桌面，在 Glass Dock 里直接访问。
 
-## 让桌面只剩壁纸
-右键桌面 → 查看 → 取消勾选「显示桌面图标」。文件照样放在桌面，在 Glass Dock 里找就行。
+---
 
-## 配置
-`%APPDATA%\glass-dock\config.json`：
-- `shortcut` 控制底栏，默认 `Alt+Q`。
-- `topbarShortcut` 控制顶栏，默认 `Alt+Shift+Q`。
-- `bothBarsShortcut` 控制两栏，默认 `Ctrl+Alt+Q`。
-- `hotZoneWidth`：感应区宽度（默认 320）
-- `dwellMs`：鼠标停留多久后展开（默认 200 毫秒）
+## 从源码运行与构建
 
-右键空白处 →「设置」→「专注与快捷键」可查看当前绑定和注册状态。如遇冲突，请退出 Glass Dock，修改配置后重新启动。若快捷键全部未注册，程序会保留至少一栏的恢复入口。
+需要 Windows 10 / 11 (x64) 及 Node.js 20+：
 
-在「专注与快捷键」中可开启「长停留临时呼出底栏」，默认关闭。开启后，在专注模式下把鼠标停在屏幕底边中央 1.5 秒即可临时使用底栏，移开后自动收起。全屏时不触发。
+```powershell
+git clone https://github.com/MA-CCQ/glass-dock.git
+cd glass-dock
+npm install
 
-托盘右键优先使用已适配的应用回调。无法定位回调且 Windows 通知区可见时，程序尝试通过辅助功能接口匹配唯一图标。若只看到简版菜单，可点击后台托盘右上角「系统托盘」，再右键 Windows 通知区的图标。原先隐藏的任务栏会临时显示约 10 秒，使用菜单时最多延长至 60 秒。期间底栏和感应条会暂时隐藏，结束后按原有设置恢复。
+# 启动开发运行
+npm start
+
+# 运行单元测试
+npm test
+
+# 构建 Windows 安装版、便携版与 Share.zip（输出到 dist/<version>/）
+npm run dist
+```
+
+### 项目结构
+
+```text
+glass-dock/
+├── main.js              # Electron 主进程：窗口管理、热区、IPC 与状态同步
+├── preload.js           # 各浮窗预加载桥接
+├── lib/                 # Win32 FFI、多屏管理、图标提取、搜索、日历、更新与媒体监听
+├── renderer/            # 顶栏、底栏 Dock、后台托盘、多窗口预览、系统详情、日历、搜索、设置与引导 UI
+├── tools/               # PowerShell 辅助脚本（高清图标提取、管理员计划任务配置）
+├── test/                # Node 内置 test runner 单元测试套件
+├── build.ps1            # electron-builder 打包入口
+└── publish.ps1          # 校验、构建并发布 GitHub Release 的自动化脚本
+```
+
+---
+
+## 更新与配置
+
+- **应用内更新**：软件启动 30 秒后及每 12 小时自动向 GitHub 查询正式版（全屏时跳过），可在「设置 → 启动与更新」手动检查、在应用内直接下载安装包并校验 SHA256，或导入/导出配置文件。
+- **配置目录**：`%APPDATA%\glass-dock\config.json`（含 `shortcut`、`topbarShortcut`、`bothBarsShortcut`、`searchShortcut`、`hotZoneWidth`、`dwellMs` 等，均可在设置界面直接调整）。
+- **托盘与任务栏**：若后台托盘仅显示简版菜单，可点击托盘右上角「系统托盘」临时呼出 Windows 通知区（期间底栏自动让位，结束后按原设置恢复）。
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。

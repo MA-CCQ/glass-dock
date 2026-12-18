@@ -178,8 +178,8 @@ test('panel.js shows labels on folders/files while keeping apps and Recycle Bin 
       { name: '回收站', path: 'shell:RecycleBinFolder', kind: 'recyclebin', icon: '' },
     ],
     desk: [
-      { name: '开发', path: 'C:\\Users\\BBin\\Desktop\\开发', kind: 'folder', icon: '' },
-      { name: '文档.docx', path: 'C:\\Users\\BBin\\Desktop\\文档.docx', kind: 'file', icon: '' },
+      { name: '开发', path: 'C:\\Users\\Demo\\Desktop\\开发', kind: 'folder', icon: '' },
+      { name: '文档.docx', path: 'C:\\Users\\Demo\\Desktop\\文档.docx', kind: 'file', icon: '' },
     ],
   });
 
