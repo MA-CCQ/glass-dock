@@ -310,6 +310,53 @@ html, body {
 .bat-group.hidden {
   display: none;
 }
+
+/* 增强媒体胶囊：专辑小封面与底部进度细线 */
+button.media-marquee {
+  position: relative;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  border-radius: 9px;
+  padding: 2px 5px;
+  transition: background 0.14s ease;
+}
+button.media-marquee:hover { background: var(--hover-bg); }
+.media-cover {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex: 0 0 18px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+.media-cover.hidden { display: none; }
+.media-progress {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.media-progress.show { opacity: 1; }
+.media-progress > span {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width 0.35s linear;
+}
 .bat-shell {
   position: relative;
   width: 19px;

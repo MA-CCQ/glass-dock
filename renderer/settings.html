@@ -11,6 +11,7 @@
     <div class="brand"><span class="logo" aria-hidden="true"></span>Glass Dock</div>
     <nav aria-label="设置分类">
       <button data-page="bars" aria-current="page"><i>▤</i>顶部栏与底栏</button>
+      <button data-page="appearance"><i>✦</i>外观与交互</button>
       <button data-page="focus"><i>◐</i>专注与快捷键</button>
       <button data-page="tray"><i>⊞</i>托盘与桌面</button>
       <button data-page="general"><i>⚙</i>启动与更新</button>
@@ -32,17 +33,59 @@
         <label>启用底栏<input type="checkbox" id="dockEnabled"></label>
         <label><span>底栏智能常驻<small>窗口遮挡时自动收起，关闭后触底呼出。</small></span><input type="checkbox" id="dockAlwaysVisible"></label>
       </div>
+      <h2>多显示器</h2>
+      <div class="group">
+        <label><span>显示位置<small>可固定在主屏、指定显示器，或自动跟随鼠标所在屏幕。</small></span>
+          <select id="displayMode">
+            <option value="primary">主显示器</option>
+            <option value="follow-cursor">跟随鼠标所在屏</option>
+            <option value="selected">指定显示器</option>
+          </select>
+        </label>
+        <label id="displaySelectRow" hidden>选择显示器<select id="selectedDisplayId"></select></label>
+        <label><span>任意屏全屏时自动避让<small>在副屏全屏看视频或玩游戏时自动隐藏两栏。</small></span><input type="checkbox" id="suppressOnAnyFullscreen"></label>
+      </div>
     </section>
+
+    <section id="appearance" hidden>
+      <h1>外观与交互</h1>
+      <div class="group">
+        <label><span>图标尺寸<small id="iconSizeVal">48 px</small></span><input type="range" id="iconSize" min="40" max="56" step="2"></label>
+        <label><span>图标间距<small id="tileGapVal">4 px</small></span><input type="range" id="tileGap" min="0" max="10" step="1"></label>
+        <label><span>启用液态玻璃放大镜<small>鼠标滑过底栏图标时的凸镜折射液滴效果。</small></span><input type="checkbox" id="magnifierEnabled"></label>
+        <label>液态玻璃强度
+          <select id="glassStrength">
+            <option value="subtle">通透轻柔</option>
+            <option value="standard">标准液态玻璃</option>
+            <option value="vivid">浓郁折射</option>
+          </select>
+        </label>
+        <div class="row">
+          <span>强调色<small>应用于聚焦外环、活动指示条与高亮按钮。</small></span>
+          <div id="accentSwatches" class="swatches" role="radiogroup" aria-label="选择强调色"></div>
+        </div>
+      </div>
+      <h2>触底感应</h2>
+      <div class="group">
+        <label><span>热区宽度<small id="hotZoneWidthVal">320 px</small></span><input type="range" id="hotZoneWidth" min="200" max="800" step="20"></label>
+        <label><span>驻留唤起延迟<small id="dwellMsVal">200 ms</small></span><input type="range" id="dwellMs" min="40" max="500" step="20"></label>
+      </div>
+    </section>
+
     <section id="focus" hidden>
       <h1>专注与快捷键</h1>
       <div class="group">
-        <div class="row"><span>专注模式<small>隐藏两栏，再按快捷键恢复原来的组合。</small></span><button class="primary" data-action="focus">进入专注</button></div>
+        <div class="row"><span>专注模式<small>隐藏两栏并静音日程提醒，再按快捷键恢复原来的组合。</small></span><button class="primary" data-action="focus">进入专注</button></div>
         <label><span>长停留临时呼出底栏<small>在屏幕底边中央停留 1.5 秒，移开后收起。</small></span><input type="checkbox" id="focusPeek"></label>
       </div>
-      <h2>全局快捷键</h2>
+      <div class="section-head">
+        <h2>全局快捷键</h2>
+        <button type="button" data-action="resetShortcuts">恢复默认</button>
+      </div>
       <div class="group" id="shortcuts"></div>
       <p id="keyHint"></p>
     </section>
+
     <section id="tray" hidden>
       <h1>托盘与桌面</h1>
       <div class="group">
@@ -56,6 +99,7 @@
         <div class="row actions"><button data-action="desktop">打开桌面文件夹</button><button data-action="newFolder">新建文件夹</button></div>
       </div>
     </section>
+
     <section id="general" hidden>
       <h1>启动与更新</h1>
       <div class="group">
@@ -65,7 +109,25 @@
       <h2>软件更新</h2>
       <div class="group">
         <label>自动检查更新<input type="checkbox" id="checkUpdates"></label>
-        <div class="row"><span id="currentVersion"></span><button data-action="update">检查更新</button></div>
+        <div class="row">
+          <span id="currentVersion"></span>
+          <div class="row-btns">
+            <button data-action="update">检查更新</button>
+            <button id="btnDownloadUpdate" class="primary" data-action="downloadUpdate" hidden>应用内下载安装</button>
+          </div>
+        </div>
+        <div id="updateProgressRow" class="row progress-row" hidden>
+          <span id="updateProgressText">正在下载更新…</span>
+          <div class="prog-bar"><span id="updateProgressFill"></span></div>
+        </div>
+      </div>
+      <h2>配置备份与引导</h2>
+      <div class="group">
+        <div class="row actions">
+          <button data-action="exportConfig">导出配置…</button>
+          <button data-action="importConfig">导入配置…</button>
+          <button data-action="openOnboarding">查看使用引导</button>
+        </div>
       </div>
     </section>
     <p id="notice" role="status"></p>

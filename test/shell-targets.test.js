@@ -221,6 +221,12 @@ test('main.js loadConfig migrates legacy explorer.exe Recycle Bin pin cleanly on
     './lib/icons': require('../lib/icons'),
     './lib/window-picker': require('../lib/window-picker'),
     './lib/shell-targets': require('../lib/shell-targets'),
+    './lib/display-manager': require('../lib/display-manager'),
+    './lib/dock-reorder': require('../lib/dock-reorder'),
+    './lib/system-details': require('../lib/system-details'),
+    './lib/calendar': require('../lib/calendar'),
+    './lib/search-engine': require('../lib/search-engine'),
+    './lib/settings-schema': require('../lib/settings-schema'),
   };
   const ctx = vm.createContext({
     require: (id) => modules[id],

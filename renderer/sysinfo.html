@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <link rel="stylesheet" href="sysinfo.css" />
+</head>
+<body>
+  <div id="card" class="card" role="dialog" aria-label="系统与媒体详情">
+    <div class="backdrop-layer" aria-hidden="true">
+      <img id="backdropImg" class="backdrop-img" alt="" />
+    </div>
+    <div class="glass-tint" aria-hidden="true"></div>
+    <div class="sheen" aria-hidden="true"></div>
+    <div class="rim" aria-hidden="true"></div>
+
+    <div class="content">
+      <header class="header">
+        <div class="tabs" role="tablist" aria-label="信息切换">
+          <button id="tabPerf" class="tab active" type="button" role="tab" aria-selected="true" data-tab="perf">系统性能</button>
+          <button id="tabMedia" class="tab" type="button" role="tab" aria-selected="false" data-tab="media">正在播放</button>
+        </div>
+        <button id="btnTaskMgr" class="hdr-btn" type="button" title="打开 Windows 任务管理器">任务管理器</button>
+      </header>
+
+      <section id="panePerf" class="pane" role="tabpanel">
+        <div class="metrics-grid">
+          <div class="metric">
+            <span class="m-label">CPU</span>
+            <strong id="mCpu" class="m-val">--%</strong>
+            <div class="bar"><span id="bCpu"></span></div>
+          </div>
+          <div class="metric">
+            <span class="m-label">内存</span>
+            <strong id="mMem" class="m-val">--%</strong>
+            <span id="mMemSub" class="m-sub">-- / -- GB</span>
+            <div class="bar"><span id="bMem"></span></div>
+          </div>
+          <div class="metric net-metric">
+            <span class="m-label">实时网络</span>
+            <div class="net-row"><span>↓</span><strong id="mRx">0 B/s</strong></div>
+            <div class="net-row"><span>↑</span><strong id="mTx">0 B/s</strong></div>
+          </div>
+        </div>
+
+        <div class="proc-head">
+          <span class="proc-title">占用排行</span>
+          <div class="sort-pills">
+            <button id="sortMem" class="sort-btn active" type="button">按内存</button>
+            <button id="sortCpu" class="sort-btn" type="button">按 CPU</button>
+          </div>
+        </div>
+        <div id="procList" class="proc-list"></div>
+      </section>
+
+      <section id="paneMedia" class="pane hidden" role="tabpanel">
+        <div class="media-hero">
+          <div class="cover-wrap">
+            <img id="mediaCover" class="cover-img hidden" alt="" />
+            <div id="coverFallback" class="cover-fallback" aria-hidden="true">♫</div>
+          </div>
+          <div class="media-meta">
+            <span id="mediaSource" class="source-pill hidden"></span>
+            <div id="mediaSong" class="song-title">暂无正在播放的媒体</div>
+            <div id="mediaArtist" class="song-artist">在音乐或视频软件中开始播放后将同步显示</div>
+          </div>
+        </div>
+
+        <div class="timeline">
+          <div class="tl-bar"><span id="tlFill"></span></div>
+          <div class="tl-times">
+            <span id="tlPos">0:00</span>
+            <span id="tlDur">0:00</span>
+          </div>
+        </div>
+
+        <div class="media-controls">
+          <button id="mPrev" class="ctrl-btn" type="button" aria-label="上一首">
+            <svg viewBox="0 0 18 18" fill="currentColor"><path d="M4 4.5h1.6v9H4v-9zm2.6 4.5 7-4.4v8.8l-7-4.4z"/></svg>
+          </button>
+          <button id="mPlay" class="ctrl-btn primary" type="button" aria-label="播放或暂停">
+            <svg id="mPlaySvg" viewBox="0 0 18 18" fill="currentColor"><path d="M5 4.2l8.5 4.8L5 13.8V4.2z"/></svg>
+          </button>
+          <button id="mNext" class="ctrl-btn" type="button" aria-label="下一首">
+            <svg viewBox="0 0 18 18" fill="currentColor"><path d="M12.4 4.5H14v9h-1.6v-9zM4.4 4.6l7 4.4-7 4.4V4.6z"/></svg>
+          </button>
+          <button id="mFocusApp" class="hdr-btn hidden" type="button">跳转播放器</button>
+        </div>
+      </section>
+    </div>
+  </div>
+  <script src="sysinfo.js"></script>
+</body>
+</html>

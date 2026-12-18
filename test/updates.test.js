@@ -73,3 +73,58 @@ test('shutdown suppresses pending dialogs', async () => {
   await p;
   assert.equal(x.dialogs.length, 0);
 });
+
+test('downloadReleaseInstaller streams installer, reports progress, and verifies SHA256', async () => {
+  const crypto = require('node:crypto');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const {
+    buildInstallerAssetName,
+    buildInstallerDownloadUrl,
+    parseSha256Sums,
+    downloadReleaseInstaller,
+  } = require('../lib/updates');
+
+  assert.equal(buildInstallerAssetName('v1.5.0'), 'Glass-Dock-1.5.0-x64-setup.exe');
+  assert.match(buildInstallerDownloadUrl('v1.5.0'), /\/v1\.5\.0\/Glass-Dock-1\.5\.0-x64-setup\.exe$/);
+
+  const payload = Buffer.from('mock-installer-binary-content');
+  const digest = crypto.createHash('sha256').update(payload).digest('hex');
+  const sumText = `${digest}  Glass-Dock-1.5.0-x64-setup.exe\n`;
+  assert.equal(parseSha256Sums(sumText, 'Glass-Dock-1.5.0-x64-setup.exe'), digest);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gd-upd-'));
+  try {
+    const progressEvents = [];
+    const mockFetch = async (url) => {
+      if (url.endsWith('SHA256SUMS.txt')) return { ok: true, text: async () => sumText };
+      return {
+        ok: true,
+        headers: { get: (k) => (k.toLowerCase() === 'content-length' ? String(payload.length) : null) },
+        arrayBuffer: async () => payload,
+      };
+    };
+    const res = await downloadReleaseInstaller({
+      fetch: mockFetch,
+      tag: 'v1.5.0',
+      destDir: tmpDir,
+      onProgress: (p) => progressEvents.push(p),
+    });
+    assert.equal(res.verified, true);
+    assert.equal(res.sha256, digest);
+    assert.equal(fs.readFileSync(res.filePath).toString(), payload.toString());
+    assert.ok(progressEvents.some((p) => p.percent === 100));
+
+    const badFetch = async (url) => {
+      if (url.endsWith('SHA256SUMS.txt')) return { ok: true, text: async () => `${'a'.repeat(64)}  Glass-Dock-1.5.0-x64-setup.exe` };
+      return { ok: true, headers: { get: () => null }, arrayBuffer: async () => payload };
+    };
+    await assert.rejects(
+      () => downloadReleaseInstaller({ fetch: badFetch, tag: 'v1.5.0', destDir: tmpDir }),
+      /SHA256 checksum mismatch/
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

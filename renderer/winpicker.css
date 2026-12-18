@@ -234,6 +234,131 @@ body {
 }
 .list::-webkit-scrollbar { display: none; }
 
+/* ---- 真实窗口缩略图卡片视图 ---- */
+.list.cards-mode {
+  flex-direction: row;
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px;
+}
+.win-card {
+  position: relative;
+  flex: 0 0 196px;
+  width: 196px;
+  height: 148px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: background 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+body.on-light .win-card {
+  background: rgba(255, 255, 255, 0.42);
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.09);
+}
+.win-card.is-active {
+  background: var(--row-active-bg);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.win-card.is-active .win-status {
+  background: var(--accent);
+  opacity: 1;
+  box-shadow: 0 0 7px var(--accent);
+}
+.win-card:hover {
+  background: var(--row-hover);
+  box-shadow: inset 0 0 0 1.5px var(--row-ring);
+  transform: translateY(-1px);
+}
+.win-card .win-main {
+  flex: 1;
+  height: 100%;
+  width: 100%;
+  padding: 6px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.win-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 22px 0 2px;
+  min-width: 0;
+  flex: 0 0 22px;
+}
+.win-card-head .win-title {
+  font-size: 12px;
+  font-weight: 500;
+}
+.win-thumb-box {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  border-radius: 9px;
+  overflow: hidden;
+  background: rgba(10, 12, 18, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: grid;
+  place-items: center;
+}
+body.on-light .win-thumb-box {
+  background: rgba(15, 23, 42, 0.08);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+.win-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.win-thumb-img.loaded {
+  opacity: 1;
+}
+.win-thumb-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--fg-dim);
+  font-size: 11px;
+}
+.win-thumb-fallback .fallback-icon {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+}
+.win-thumb-fallback .fallback-icon img,
+.win-thumb-fallback .fallback-icon svg {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+.win-card .win-close {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.35);
+}
+body.on-light .win-card .win-close {
+  background: rgba(255, 255, 255, 0.72);
+}
+
 .win-row {
   position: relative;
   flex: 0 0 40px;

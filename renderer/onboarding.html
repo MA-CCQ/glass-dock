@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>欢迎使用 Glass Dock</title>
+  <link rel="stylesheet" href="onboarding.css">
+</head>
+<body>
+  <main class="wizard">
+    <div class="steps-dots" aria-hidden="true">
+      <span class="dot active"></span>
+      <span class="dot"></span>
+      <span class="dot"></span>
+    </div>
+
+    <section class="step" data-step="0">
+      <div class="hero-logo" aria-hidden="true"></div>
+      <h1>欢迎使用 Glass Dock</h1>
+      <p class="lead">为 Windows 11 打造的液态玻璃桌面体验：顶部全能灵动岛 + 底部放大镜 Dock。</p>
+      <div class="cards">
+        <div class="card"><strong>顶部灵动岛</strong><span>点击时钟展开月历与日程，点击 CPU/内存/歌曲查看实时详情。</span></div>
+        <div class="card"><strong>液态放大镜 Dock</strong><span>支持直接拖拽排序、向上拖出取消固定、外部文件拖入固定与多窗口缩略图预览。</span></div>
+        <div class="card"><strong>全局搜索启动</strong><span>按下 <kbd>Alt+Space</kbd> 秒搜应用、运行中窗口、桌面文件与系统指令。</span></div>
+      </div>
+    </section>
+
+    <section class="step" data-step="1" hidden>
+      <h1>原生任务栏与安全恢复</h1>
+      <p class="lead">为了呈现完整触底的液态玻璃空间，Glass Dock 可以隐藏 Windows 原生任务栏，并在你需要时随时恢复。</p>
+      <div class="box">
+        <label class="toggle-row">
+          <span><strong>隐藏 Windows 原生任务栏</strong><small>底栏可触底显示；正常退出程序时会自动恢复原生任务栏。</small></span>
+          <input type="checkbox" id="hideNativeTaskbar" checked>
+        </label>
+      </div>
+      <div class="tips">
+        <div>• 随时点击顶部灵动岛右侧的「任务栏图标」可一键隐藏或恢复。</div>
+        <div>• 也可在设置页「托盘与桌面」中切换，或右键菜单退出 Glass Dock 自动恢复。</div>
+      </div>
+    </section>
+
+    <section class="step" data-step="2" hidden>
+      <h1>快捷操作与开机自启</h1>
+      <p class="lead">记住这几个常用组合键，效率翻倍（可在设置页随时重新录制）：</p>
+      <div class="kbd-grid">
+        <div><span>全局搜索</span><kbd id="kSearch">Alt+Space</kbd></div>
+        <div><span>切换底栏</span><kbd id="kDock">Alt+Q</kbd></div>
+        <div><span>切换顶栏</span><kbd id="kTop">Alt+Shift+Q</kbd></div>
+        <div><span>专注模式</span><kbd id="kFocus">Ctrl+Alt+Q</kbd></div>
+      </div>
+      <div class="box">
+        <label class="toggle-row">
+          <span><strong>开机自动启动</strong><small>登录 Windows 后自动运行 Glass Dock。</small></span>
+          <input type="checkbox" id="autoStart">
+        </label>
+      </div>
+    </section>
+
+    <footer class="actions">
+      <button id="btnPrev" type="button" hidden>上一步</button>
+      <div class="spacer"></div>
+      <button id="btnNext" class="primary" type="button">下一步</button>
+      <button id="btnDone" class="primary" type="button" hidden>开始使用</button>
+    </footer>
+  </main>
+  <script src="onboarding.js"></script>
+</body>
+</html>

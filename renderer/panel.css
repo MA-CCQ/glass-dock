@@ -377,7 +377,7 @@ body.on-light .win-badge {
   background: linear-gradient(180deg, transparent, var(--hair) 20%, var(--hair) 80%, transparent);
 }
 
-.row { display: flex; gap: 4px; align-items: center; }
+.row { display: flex; gap: var(--tile-gap, 4px); align-items: center; }
 
 .tile {
   position: relative;
@@ -390,13 +390,13 @@ body.on-light .win-badge {
 }
 .icon {
   position: relative;
-  width: 44px; height: 44px; border-radius: 12px;
+  width: calc(var(--icon-size, 48px) - 4px); height: calc(var(--icon-size, 48px) - 4px); border-radius: 12px;
   display: grid; place-items: center;
   background: transparent;
   transition: transform 0.30s cubic-bezier(0.22, 1, 0.36, 1), filter 0.20s ease;
 }
-.icon img { width: 38px; height: 38px; object-fit: contain; image-rendering: -webkit-optimize-contrast; }
-.icon svg { width: 40px; height: 40px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.22)); }
+.icon img { width: calc(var(--icon-size, 48px) - 10px); height: calc(var(--icon-size, 48px) - 10px); object-fit: contain; image-rendering: -webkit-optimize-contrast; }
+.icon svg { width: calc(var(--icon-size, 48px) - 8px); height: calc(var(--icon-size, 48px) - 8px); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.22)); }
 .icon .fallback { font-size: 22px; }
 
 /* 放大镜落在该图标上时：整体通透放大，像隔着凸透镜看进去 */
@@ -553,6 +553,95 @@ body.on-light .win-badge {
   }
   .loupe-dome, .loupe-spec { display: none; }
 }
+
+/* ---- Dock 拖拽编排与外部文件拖入固定 ---- */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+body.dock-reordering,
+body.dock-reordering * {
+  cursor: grabbing !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.tile.is-dragging {
+  position: relative;
+  z-index: 25;
+  pointer-events: none;
+  transition: none !important;
+  opacity: 0.94;
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.42));
+}
+.tile.is-dragging.will-unpin {
+  opacity: 0.48;
+  filter: drop-shadow(0 6px 14px rgba(239, 68, 68, 0.55));
+}
+#pins[data-drop]::before,
+#pins[data-drop]::after {
+  content: '';
+  position: fixed;
+  pointer-events: none;
+  z-index: 30;
+}
+#pins[data-drop]::before {
+  left: calc(var(--drop-x, 0px) - 4px);
+  top: calc(var(--drop-y, 0px) - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--drop-marker-color, var(--accent));
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 10px var(--drop-marker-color, var(--accent));
+}
+#pins[data-drop]::after {
+  left: calc(var(--drop-x, 0px) - 1.5px);
+  top: calc(var(--drop-y, 0px) + 2px);
+  width: 3px;
+  height: calc(var(--drop-h, 46px) - 4px);
+  border-radius: 999px;
+  background: var(--drop-marker-color, var(--accent));
+  box-shadow: 0 0 10px var(--drop-marker-color, var(--accent));
+}
+.shell.file-drop-active .rim {
+  background: linear-gradient(135deg, var(--accent), rgba(255, 255, 255, 0.92), var(--accent));
+}
+.drag-hint {
+  position: fixed;
+  left: 50%;
+  top: 2px;
+  transform: translateX(-50%) translateY(-6px);
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(20, 22, 30, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 40;
+  transition: opacity 0.14s ease, transform 0.14s ease, background 0.14s ease;
+}
+.drag-hint.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+.drag-hint.danger {
+  background: rgba(220, 38, 38, 0.9);
+  border-color: rgba(255, 220, 220, 0.42);
+}
+@media (forced-colors: active) {
+  #pins[data-drop]::before { border-color: Highlight; }
+  #pins[data-drop]::after { background: Highlight; }
+}
+body[data-glass="subtle"] .backdrop-img { filter: blur(14px) saturate(1.22); opacity: 0.72; }
+body[data-glass="vivid"] .backdrop-img { filter: blur(28px) saturate(2.08); }
 @media (prefers-contrast: more) {
   .shell { background: rgb(18, 18, 20); }
   body.on-light .shell { background: rgb(250, 250, 252); }

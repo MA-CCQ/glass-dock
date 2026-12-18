@@ -13,6 +13,9 @@ const btnDock = document.getElementById('btnDock');
 const btnTray = document.getElementById('btnTray');
 const eqBarsEl = document.getElementById('eqBars');
 const mediaMarqueeEl = document.getElementById('mediaMarquee');
+const mediaCoverEl = document.getElementById('mediaCover');
+const mediaProgressBarEl = document.getElementById('mediaProgressBar');
+const mediaProgressFillEl = document.getElementById('mediaProgressFill');
 const mediaTrackEl = document.getElementById('mediaTrack');
 const mediaTitleEl = document.getElementById('mediaTitle');
 const mediaTitleDupEl = document.getElementById('mediaTitleDup');
@@ -64,7 +67,16 @@ pillIsland.addEventListener('mouseleave', () => setTimeout(syncLayoutAndRects, 2
 requestAnimationFrame(syncLayoutAndRects);
 
 // 按钮交互
-document.getElementById('btnClock').addEventListener('click', () => window.topbar.action('openNotifications'));
+document.getElementById('btnClock').addEventListener('click', (e) => {
+  window.topbar.action(e.shiftKey ? 'openNotifications' : 'toggleCalendar');
+});
+if (mediaMarqueeEl) {
+  mediaMarqueeEl.addEventListener('click', () => window.topbar.action('openMediaDetails'));
+}
+const btnSearchEl = document.getElementById('btnSearch');
+if (btnSearchEl) {
+  btnSearchEl.addEventListener('click', () => window.topbar.action('toggleSearch'));
+}
 document.getElementById('btnPrev').addEventListener('click', () => window.topbar.action('mediaPrev'));
 btnPlayEl.addEventListener('click', () => window.topbar.action('mediaPlayPause'));
 document.getElementById('btnNext').addEventListener('click', () => window.topbar.action('mediaNext'));
@@ -108,9 +120,12 @@ pillIsland.addEventListener('contextmenu', (e) => {
   window.topbar.context({ x: Math.round(e.clientX), y: Math.round(e.clientY) });
 });
 
-// 点击内存占用 → 唤起任务管理器（内存控制面板）
+// 点击 CPU / 内存占用 → 展开系统与进程详情浮窗（Shift+点击内存直接开任务管理器）
+if (cpuStatEl) {
+  cpuStatEl.addEventListener('click', () => window.topbar.action('openSystemDetails'));
+}
 if (memStatEl) {
-  memStatEl.addEventListener('click', () => window.topbar.action('openTaskManager'));
+  memStatEl.addEventListener('click', (e) => window.topbar.action(e.shiftKey ? 'openTaskManager' : 'openSystemDetails'));
 }
 
 // 接收主进程实时状态
@@ -175,6 +190,25 @@ function applyStatus(data) {
     if (eqBarsEl) eqBarsEl.classList.toggle('paused', !playing);
     if (playIconEl) playIconEl.innerHTML = playing ? PAUSE_SVG_INNER : PLAY_SVG_INNER;
     if (btnPlayEl) btnPlayEl.title = playing ? '暂停' : '播放';
+    if (mediaCoverEl) {
+      if (data.media.cover) {
+        mediaCoverEl.src = data.media.cover;
+        mediaCoverEl.classList.remove('hidden');
+      } else {
+        mediaCoverEl.classList.add('hidden');
+        mediaCoverEl.removeAttribute('src');
+      }
+    }
+    if (mediaProgressBarEl && mediaProgressFillEl) {
+      const dur = Number(data.media.durationSec) || 0;
+      const pos = Number(data.media.positionSec) || 0;
+      if (dur > 0) {
+        mediaProgressBarEl.classList.add('show');
+        mediaProgressFillEl.style.width = `${Math.min(100, Math.round((pos / dur) * 100))}%`;
+      } else {
+        mediaProgressBarEl.classList.remove('show');
+      }
+    }
     if (mediaTitleEl && mediaMarqueeEl) {
       const label = data.media.artist && data.media.title && !data.media.title.includes(data.media.artist)
         ? `${data.media.title} · ${data.media.artist}`

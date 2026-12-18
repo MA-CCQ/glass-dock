@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('dock', {
   getState: () => ipcRenderer.invoke('get-state'),
@@ -10,6 +10,12 @@ contextBridge.exposeInMainWorld('dock', {
   leaveWindowPicker: (groupKey) => ipcRenderer.send('win-picker-leave', groupKey),
   showWindowPicker: (req) => ipcRenderer.send('win-picker-show', req),
   hideWindowPicker: (opts) => ipcRenderer.send('win-picker-hide', opts),
+  reorderPin: (fromIndex, toIndex) => ipcRenderer.send('pin-reorder', { fromIndex, toIndex }),
+  unpinPin: (index) => ipcRenderer.send('pin-unpin', index),
+  pinPaths: (paths, insertIndex) => ipcRenderer.send('pin-drop-files', { paths, insertIndex }),
+  getPathForFile: (file) => {
+    try { return webUtils && typeof webUtils.getPathForFile === 'function' ? webUtils.getPathForFile(file) : (file && file.path) || ''; } catch { return ''; }
+  },
   context: (info) => ipcRenderer.send('context', info),
   hide: () => ipcRenderer.send('hide'),
   reportReducedMotion: (v) => ipcRenderer.send('reduced-motion', Boolean(v)),
@@ -19,6 +25,7 @@ contextBridge.exposeInMainWorld('dock', {
   onBackdrop: (cb) => ipcRenderer.on('backdrop', (_e, light) => cb(light)),
   onBackdropImage: (cb) => ipcRenderer.on('backdrop-image', (_e, url) => cb(url)),
   onHandleState: (cb) => ipcRenderer.on('handle-state', (_e, s) => cb(s)),
+  onAppearance: (cb) => ipcRenderer.on('appearance', (_e, a) => cb(a)),
 });
 
 contextBridge.exposeInMainWorld('topbar', {
@@ -50,7 +57,46 @@ contextBridge.exposeInMainWorld('winPicker', {
   closeWindow: (id) => ipcRenderer.send('win-picker-close', id),
   hide: (opts) => ipcRenderer.send('win-picker-hide', opts),
   onData: (cb) => ipcRenderer.on('win-picker-data', (_e, d) => cb(d)),
+  onThumbs: (cb) => ipcRenderer.on('win-picker-thumbs', (_e, map) => cb(map)),
   onVisible: (cb) => ipcRenderer.on('win-picker-visible', (_e, v) => cb(v)),
   onBackdrop: (cb) => ipcRenderer.on('win-picker-backdrop', (_e, light) => cb(light)),
   onBackdropImage: (cb) => ipcRenderer.on('win-picker-backdrop-image', (_e, url) => cb(url)),
+});
+
+contextBridge.exposeInMainWorld('sysinfo', {
+  getData: () => ipcRenderer.invoke('sysinfo-get-data'),
+  action: (name) => ipcRenderer.send('sysinfo-action', name),
+  hide: () => ipcRenderer.send('sysinfo-hide'),
+  onData: (cb) => ipcRenderer.on('sysinfo-data', (_e, d) => cb(d)),
+  onVisible: (cb) => ipcRenderer.on('sysinfo-visible', (_e, v) => cb(v)),
+  onBackdrop: (cb) => ipcRenderer.on('sysinfo-backdrop', (_e, light) => cb(light)),
+  onBackdropImage: (cb) => ipcRenderer.on('sysinfo-backdrop-image', (_e, url) => cb(url)),
+});
+
+contextBridge.exposeInMainWorld('calendarPopup', {
+  getData: () => ipcRenderer.invoke('calendar-get-data'),
+  addReminder: (item) => ipcRenderer.invoke('calendar-add-reminder', item),
+  toggleReminder: (id) => ipcRenderer.invoke('calendar-toggle-reminder', id),
+  deleteReminder: (id) => ipcRenderer.invoke('calendar-delete-reminder', id),
+  action: (name) => ipcRenderer.send('calendar-action', name),
+  hide: () => ipcRenderer.send('calendar-hide'),
+  onData: (cb) => ipcRenderer.on('calendar-data', (_e, d) => cb(d)),
+  onVisible: (cb) => ipcRenderer.on('calendar-visible', (_e, v) => cb(v)),
+  onBackdrop: (cb) => ipcRenderer.on('calendar-backdrop', (_e, light) => cb(light)),
+  onBackdropImage: (cb) => ipcRenderer.on('calendar-backdrop-image', (_e, url) => cb(url)),
+});
+
+contextBridge.exposeInMainWorld('searchBox', {
+  query: (text) => ipcRenderer.invoke('search-query', text),
+  execute: (item) => ipcRenderer.send('search-execute', item),
+  hide: () => ipcRenderer.send('search-hide'),
+  onVisible: (cb) => ipcRenderer.on('search-visible', (_e, v) => cb(v)),
+  onBackdrop: (cb) => ipcRenderer.on('search-backdrop', (_e, light) => cb(light)),
+  onBackdropImage: (cb) => ipcRenderer.on('search-backdrop-image', (_e, url) => cb(url)),
+});
+
+contextBridge.exposeInMainWorld('onboarding', {
+  getState: () => ipcRenderer.invoke('onboarding-get-state'),
+  apply: (patch) => ipcRenderer.invoke('onboarding-apply', patch),
+  finish: () => ipcRenderer.send('onboarding-finish'),
 });

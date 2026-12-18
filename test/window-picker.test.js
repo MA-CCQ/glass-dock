@@ -95,6 +95,13 @@ test('computeWinPickerBounds clamps within screen edges and caps height for many
   const capped = computeWinPickerBounds({ anchorX: 640, dockTopY: 620, workArea: wa, itemCount: 20 });
   const atMax = computeWinPickerBounds({ anchorX: 640, dockTopY: 620, workArea: wa, itemCount: PICKER_MAX_VISIBLE });
   assert.equal(capped.height, atMax.height);
+
+  // Cards mode for window thumbnails
+  const cards2 = computeWinPickerBounds({ anchorX: 640, dockTopY: 620, workArea: wa, itemCount: 2, mode: 'cards' });
+  const cards8 = computeWinPickerBounds({ anchorX: 640, dockTopY: 620, workArea: wa, itemCount: 8, mode: 'cards' });
+  assert.ok(cards2.cardRect.width >= 400);
+  assert.ok(cards8.cardRect.width <= wa.width - 24);
+  assert.equal(cards2.cardRect.height, cards8.cardRect.height);
 });
 
 test('panel.js opens window picker on multi-window hover/click/ArrowUp instead of blindly cycling', () => {

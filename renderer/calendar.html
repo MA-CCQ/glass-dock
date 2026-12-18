@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <link rel="stylesheet" href="calendar.css" />
+</head>
+<body>
+  <div id="card" class="card" role="dialog" aria-label="月历与日程">
+    <div class="backdrop-layer" aria-hidden="true">
+      <img id="backdropImg" class="backdrop-img" alt="" />
+    </div>
+    <div class="glass-tint" aria-hidden="true"></div>
+    <div class="sheen" aria-hidden="true"></div>
+    <div class="rim" aria-hidden="true"></div>
+
+    <div class="content">
+      <header class="header">
+        <div class="month-nav">
+          <button id="prevMonth" class="icon-btn" type="button" aria-label="上个月">‹</button>
+          <strong id="monthLabel" class="month-label">2026年12月</strong>
+          <button id="nextMonth" class="icon-btn" type="button" aria-label="下个月">›</button>
+          <button id="btnToday" class="pill-btn" type="button">今天</button>
+        </div>
+        <div class="header-actions">
+          <button id="btnFocus" class="pill-btn" type="button" title="开启专注模式并静音日程提醒">专注</button>
+          <button id="btnWinNotif" class="pill-btn" type="button" title="打开 Windows 系统通知中心 (Win+N)">通知</button>
+        </div>
+      </header>
+
+      <div class="weekdays" aria-hidden="true">
+        <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span class="wknd">六</span><span class="wknd">日</span>
+      </div>
+      <div id="calGrid" class="cal-grid" role="grid" aria-label="日历日期"></div>
+
+      <section class="agenda">
+        <div class="agenda-head">
+          <span id="selectedLabel" class="agenda-date">今天</span>
+          <span id="focusHint" class="focus-hint hidden">专注免打扰中</span>
+        </div>
+        <div id="remList" class="rem-list"></div>
+        <form id="remForm" class="rem-form">
+          <input id="remTime" type="time" class="rem-time" aria-label="提醒时间" />
+          <input id="remInput" type="text" class="rem-input" placeholder="添加日程或提醒，回车保存…" maxlength="120" aria-label="日程内容" />
+          <button type="submit" class="add-btn">添加</button>
+        </form>
+      </section>
+    </div>
+  </div>
+  <script src="calendar.js"></script>
+</body>
+</html>
