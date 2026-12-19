@@ -569,3 +569,27 @@ body[data-density="standard"] #btnStart {
   display: none !important;
 }
 /* 完整模式：全部展示 */
+
+/* === 微信新消息顶栏灵动岛气泡 === */
+.wx-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px 0 6px;
+  margin-left: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(22, 163, 74, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+.wx-alert.hidden { display: none !important; }
+.wx-alert svg { width: 12px; height: 12px; flex: 0 0 auto; }
+.wx-alert:hover { transform: scale(1.06); filter: brightness(1.08); }
+.wx-alert-count { font-variant-numeric: tabular-nums; }

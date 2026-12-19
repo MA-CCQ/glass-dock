@@ -1158,6 +1158,46 @@ window.__scrollDock = (px) => {
 };
 
 buildLoupeDisplacementMap();
+
+// 微信新消息提醒：在底栏微信图标右上角挂载红色呼吸角标并触发一次轻弹
+let lastWxAlert = { unread: false, count: 0 };
+function syncWechatAlert(info) {
+  if (!info || typeof info !== 'object') return;
+  lastWxAlert = { unread: Boolean(info.unread), count: Math.max(0, Number(info.count) || 0) };
+  const tiles = document.querySelectorAll('.tile');
+  for (const t of tiles) {
+    const label = `${t.getAttribute('aria-label') || ''} ${t.getAttribute('title') || ''} ${t.textContent || ''}`;
+    const isWx = /(微信|weixin|wechat)/i.test(label);
+    const oldBadge = t.querySelector('.wx-badge');
+    if (!isWx) {
+      if (oldBadge) oldBadge.remove();
+      continue;
+    }
+    const icon = t.querySelector('.icon');
+    if (!icon) continue;
+    if (lastWxAlert.unread) {
+      let badge = oldBadge;
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'wx-badge';
+        badge.setAttribute('aria-hidden', 'true');
+        icon.appendChild(badge);
+      }
+      badge.textContent = lastWxAlert.count > 99 ? '99+' : (lastWxAlert.count > 0 ? String(lastWxAlert.count) : '');
+      if (info.bounce) {
+        t.classList.remove('wx-bounce');
+        void t.offsetWidth;
+        t.classList.add('wx-bounce');
+      }
+    } else if (oldBadge) {
+      oldBadge.remove();
+      t.classList.remove('wx-bounce');
+    }
+  }
+}
+if (window.dock && window.dock.onWechatAlert) {
+  window.dock.onWechatAlert(syncWechatAlert);
+}
 window.dock.onState(render);
 if (window.dock.onWindows) window.dock.onWindows(renderRunning);
 window.dock.onVisible((v) => {

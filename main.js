@@ -42,6 +42,8 @@ const {
 } = require('./lib/control-center');
 const { createClipboardHistory } = require('./lib/clipboard-history');
 const { computeWindowLayoutBounds } = require('./lib/window-layout');
+const { detectWechatNotification, isWechatIdentifier } = require('./lib/wechat-notify');
+let wechatAlertState = { unread: false, count: 0, trayHint: '' };
 const clipboardHistory = createClipboardHistory({ maxItems: 20 });
 let lastClipboardText = '';
 function sampleClipboardText() {
@@ -135,6 +137,7 @@ let configNeedsSave = false;
 let config = loadConfig();
 const updates = createUpdateChecker({
   version: app.getVersion(), fetch: (...args) => net.fetch(...args),
+  enableCurlFallback: true,
   show: options => dialog.showMessageBox(options), open: url => shell.openExternal(url),
   enabled: () => config.checkUpdates && !isForegroundFullscreen(),
   previous: () => config.lastUpdatePrompt,
@@ -683,6 +686,20 @@ async function pollShellState() {
       if (alive(panelWin)) panelWin.webContents.send('windows', windowsPayload);
       if (winPickerVisible) syncWinPickerLive();
       refreshDockBackdrop();
+    }
+    const wx = detectWechatNotification({
+      windows: enriched,
+      trayItems: Array.isArray(trayItems) ? trayItems : [],
+      prevCount: wechatAlertState.count,
+      prevUnread: wechatAlertState.unread,
+      prevTrayHint: wechatAlertState.trayHint,
+    });
+    if (wx.changed || wx.shouldBounce) {
+      wechatAlertState = { unread: wx.unread, count: wx.count, trayHint: wx.trayHint };
+      const alertPayload = { unread: wx.unread && !barsSnapshot, count: wx.count, bounce: wx.shouldBounce && !barsSnapshot };
+      if (alive(panelWin)) panelWin.webContents.send('wechat-alert', alertPayload);
+      topbarStatus.wechatAlert = { unread: wx.unread && !barsSnapshot, count: wx.count };
+      sendTopbarStatus();
     }
   } catch (e) {
     log('listRunningWindows error', e.message);
@@ -3419,6 +3436,7 @@ async function startInAppUpdateDownload(tag = latestUpdateTag) {
     const destDir = path.join(app.getPath('temp'), 'glass-dock-updates');
     const res = await downloadReleaseInstaller({
       fetch: (...args) => net.fetch(...args),
+      enableCurlFallback: true,
       tag: targetTag,
       destDir,
       signal: updateAbortController.signal,
@@ -3794,7 +3812,7 @@ ipcMain.on('focus-window', (_e, id) => {
   if (w && w.minimized && (wKey === 'weixin' || wKey === 'wechat') && win32.wakeWeChatFromTray(w.pid)) {
     setTimeout(pollShellState, 220);
   } else {
-    win32.focusOrToggleWindow(id);
+    win32.focusOrToggleWindow(id, false, Boolean(w && w.active));
     setTimeout(pollShellState, 160);
   }
   hidePanelAfterAction();
@@ -3803,7 +3821,8 @@ ipcMain.on('focus-window-group', (_e, ids) => {
   const list = Array.isArray(ids) ? ids.filter(Boolean) : [];
   if (!list.length) return;
   if (list.length === 1) {
-    win32.focusOrToggleWindow(list[0]);
+    const single = runningWindows.find((x) => x.id === list[0]);
+    win32.focusOrToggleWindow(list[0], false, Boolean(single && single.active));
   } else {
     // 同一应用开了多个窗口：若其中之一正处于前台则顺滑轮切到下一个窗口，否则激活最近一个
     const activeWin = runningWindows.find((w) => w.active && list.includes(w.id));
@@ -4001,6 +4020,22 @@ ipcMain.on('topbar-action', (_e, name) => {
   }
   if (name === 'toggleControlCenter') {
     toggleControlPopup();
+    return;
+  }
+  if (name === 'openWechat') {
+    wechatAlertState = { unread: false, count: 0, trayHint: '' };
+    if (alive(panelWin)) panelWin.webContents.send('wechat-alert', { unread: false, count: 0, bounce: false });
+    topbarStatus.wechatAlert = { unread: false, count: 0 };
+    sendTopbarStatus();
+    const wxWin = (runningWindows || []).find((w) => isWechatIdentifier(w.exeKey) || isWechatIdentifier(w.name));
+    if (wxWin) {
+      if (wxWin.minimized && win32.wakeWeChatFromTray(wxWin.pid)) setTimeout(pollShellState, 220);
+      else win32.focusOrToggleWindow(wxWin.id, true);
+    } else {
+      const wxPin = (config.pins || []).find((p) => p && isWechatIdentifier(p.name));
+      if (wxPin && wxPin.path) openOrWakePath(wxPin.path);
+      else win32.focusProcessWindow(0, 'weixin', true);
+    }
     return;
   }
   if (name === 'mediaPlayPause') {

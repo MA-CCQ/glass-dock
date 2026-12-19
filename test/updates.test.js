@@ -149,3 +149,14 @@ test('downloadReleaseInstaller streams installer, reports progress, and verifies
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('parseTagFromHeaders extracts stable tag from Location header and latest uses curlFallback', async () => {
+  const { parseTagFromHeaders, latest } = require('../lib/updates');
+  const hdr = 'HTTP/1.1 302 Found\r\nLocation: https://github.com/MA-CCQ/glass-dock/releases/tag/v1.6.1\r\n\r\n';
+  assert.equal(parseTagFromHeaders(hdr), 'v1.6.1');
+  assert.equal(parseTagFromHeaders('Location: https://evil.example/releases/tag/v9.9.9\r\n'), '');
+
+  const failFetch = async () => { throw new Error('network down'); };
+  const tag = await latest(failFetch, new AbortController().signal, async () => 'v1.6.1');
+  assert.equal(tag, 'v1.6.1');
+});

@@ -665,3 +665,40 @@ body[data-glass="vivid"] .backdrop-img { filter: blur(28px) saturate(2.08); }
     -webkit-backdrop-filter: none;
   }
 }
+
+/* === 微信新消息提醒：红色呼吸角标与轻盈弹跳 === */
+.wx-badge {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ff5b5b 0%, #e02424 100%);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(224, 36, 36, 0.55), 0 0 0 1.5px rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+  z-index: 6;
+  animation: wx-pulse 1.8s ease-in-out infinite;
+}
+@keyframes wx-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.1); }
+}
+@keyframes wx-bounce {
+  0%, 100% { transform: translateY(0); }
+  30% { transform: translateY(-9px); }
+  55% { transform: translateY(0); }
+  75% { transform: translateY(-4px); }
+}
+.tile.wx-bounce .icon {
+  animation: wx-bounce 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wx-badge, .tile.wx-bounce .icon { animation: none !important; }
+}

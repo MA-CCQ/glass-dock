@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('dock', {
   onBackdropImage: (cb) => ipcRenderer.on('backdrop-image', (_e, url) => cb(url)),
   onHandleState: (cb) => ipcRenderer.on('handle-state', (_e, s) => cb(s)),
   onAppearance: (cb) => ipcRenderer.on('appearance', (_e, a) => cb(a)),
+  onWechatAlert: (cb) => ipcRenderer.on('wechat-alert', (_e, info) => cb(info)),
 });
 
 contextBridge.exposeInMainWorld('topbar', {

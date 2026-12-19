@@ -228,6 +228,7 @@ test('main.js loadConfig migrates legacy explorer.exe Recycle Bin pin cleanly on
     './lib/control-center': require('../lib/control-center'),
     './lib/clipboard-history': require('../lib/clipboard-history'),
     './lib/window-layout': require('../lib/window-layout'),
+    './lib/wechat-notify': require('../lib/wechat-notify'),
     './lib/calendar': require('../lib/calendar'),
     './lib/search-engine': require('../lib/search-engine'),
     './lib/settings-schema': require('../lib/settings-schema'),

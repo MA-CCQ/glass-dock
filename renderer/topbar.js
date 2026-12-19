@@ -166,11 +166,21 @@ function applyStatus(data) {
     else if (data.netKind === 'none') kind = 'none';
     btnQuick.dataset.net = kind;
     btnQuick.title = kind === 'none'
-      ? '网络未连接（点击打开快捷设置）'
+      ? '网络未连接（点击打开控制中心）'
       : kind === 'ethernet'
-        ? '有线网络 · 蓝牙 / 快捷设置 (Win+A)'
-        : 'Wi-Fi / 蓝牙 / 快捷设置 (Win+A)';
+        ? '有线网络 · 蓝牙 / 控制中心'
+        : 'Wi-Fi / 蓝牙 / 控制中心';
     btnQuick.setAttribute('aria-label', kind === 'none' ? '网络未连接' : kind === 'ethernet' ? '有线网络' : 'Wi-Fi');
+  }
+  const wxAlertEl = document.getElementById('wxAlert');
+  const wxAlertCountEl = document.getElementById('wxAlertCount');
+  if (wxAlertEl && data.wechatAlert) {
+    const showWx = Boolean(data.wechatAlert.unread);
+    wxAlertEl.classList.toggle('hidden', !showWx);
+    if (wxAlertCountEl) {
+      const cnt = Number(data.wechatAlert.count) || 0;
+      wxAlertCountEl.textContent = cnt > 99 ? '99+' : String(Math.max(1, cnt));
+    }
   }
   if (typeof data.nativeTaskbarHidden === 'boolean') {
     btnTaskbar.classList.toggle('is-hidden', data.nativeTaskbarHidden);
@@ -246,6 +256,14 @@ function applyStatus(data) {
 window.__expandIsland = (on) => pillIsland.classList.toggle('expanded', Boolean(on));
 
 if (window.topbar) {
+  const wxAlertBtn = document.getElementById('wxAlert');
+  if (wxAlertBtn) {
+    wxAlertBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      wxAlertBtn.classList.add('hidden');
+      window.topbar.action('openWechat');
+    });
+  }
   window.topbar.onStatus(applyStatus);
   if (window.topbar.onAppearance) {
     window.topbar.onAppearance((a) => {
