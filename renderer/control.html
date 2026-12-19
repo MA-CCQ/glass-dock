@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="control.css" />
+</head>
+<body>
+  <div id="card" class="card" role="dialog" aria-label="控制中心">
+    <div class="backdrop-layer" aria-hidden="true">
+      <img id="backdropImg" class="backdrop-img" alt="" />
+    </div>
+    <div class="glass-tint" aria-hidden="true"></div>
+    <div class="rim" aria-hidden="true"></div>
+
+    <div class="content">
+      <!-- 主视图：Apple macOS / iOS Liquid Glass 控制中心 -->
+      <div id="statusToast" class="status-toast hidden" role="status" aria-live="polite"></div>
+      <div id="mainView" class="view">
+        <section class="top-row" aria-label="快捷开关">
+          <!-- 左侧连接模块：Wi-Fi & 蓝牙 -->
+          <div class="module conn-module">
+            <div id="tileWifi" class="conn-item" role="button" tabindex="0" aria-pressed="false" title="点击圆圈开关 · 点击文字查看列表">
+              <button id="btnWifiToggleIco" class="orb-ico" type="button" title="开关 Wi-Fi" aria-label="开关 Wi-Fi">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                  <path d="M2.8 7.8a10.2 10.2 0 0 1 14.4 0" />
+                  <path d="M5.8 11.1a5.8 5.8 0 0 1 8.4 0" />
+                  <circle cx="10" cy="14.6" r="1.25" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
+              <span class="item-text">
+                <strong>Wi-Fi</strong>
+                <small id="wifiSub">检测中…</small>
+              </span>
+              <span class="item-chev" aria-hidden="true">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>
+              </span>
+            </div>
+
+            <div class="hairline" aria-hidden="true"></div>
+
+            <div id="tileBt" class="conn-item" role="button" tabindex="0" aria-pressed="false" title="点击圆圈开关 · 点击文字查看设备">
+              <button id="btnBtToggleIco" class="orb-ico" type="button" title="开关蓝牙" aria-label="开关蓝牙">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M6.5 6.8l7 6.4-3.5 3.3V3.5l3.5 3.3-7 6.4" />
+                </svg>
+              </button>
+              <span class="item-text">
+                <strong>蓝牙</strong>
+                <small id="btSub">检测中…</small>
+              </span>
+              <span class="item-chev" aria-hidden="true">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>
+              </span>
+            </div>
+          </div>
+
+          <!-- 右侧双模块：专注模式 & 原生任务栏 -->
+          <div class="side-col">
+            <button id="tileFocus" class="module small-mod is-focus" type="button" aria-pressed="false" title="切换专注模式">
+              <span class="orb-ico" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M16.2 12.4A6.6 6.6 0 0 1 7.6 3.8a6.8 6.8 0 1 0 8.6 8.6z" />
+                </svg>
+              </span>
+              <span class="item-text">
+                <strong>专注模式</strong>
+                <small id="focusSub">已关闭</small>
+              </span>
+            </button>
+
+            <button id="tileTaskbar" class="module small-mod" type="button" aria-pressed="false" title="隐藏 / 恢复原生任务栏">
+              <span class="orb-ico" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+                  <rect x="2.6" y="3.8" width="14.8" height="12.4" rx="2.6" />
+                  <path d="M2.6 12.6h14.8" />
+                </svg>
+              </span>
+              <span class="item-text">
+                <strong>任务栏</strong>
+                <small id="taskbarSub">已隐藏</small>
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <!-- macOS 显示器亮度模块 -->
+        <section id="brightnessCard" class="module slider-mod" aria-label="显示器亮度">
+          <div class="mod-head">
+            <span>显示器</span>
+            <span id="brightnessVal" class="mod-pct">--%</span>
+          </div>
+          <div class="mac-slider-row">
+            <span class="slider-glyph" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+                <circle cx="10" cy="10" r="3.3" />
+                <path d="M10 2.6v1.6M10 15.8v1.6M2.6 10h1.6M15.8 10h1.6M4.8 4.8l1.2 1.2M14 14l1.2 1.2M15.2 4.8L14 6M6 14l-1.2 1.2" />
+              </svg>
+            </span>
+            <div class="mac-track">
+              <div id="brightnessFill" class="mac-fill"></div>
+              <div id="brightnessHandle" class="mac-thumb"></div>
+              <input id="brightnessRange" type="range" min="0" max="100" step="1" value="80" aria-label="屏幕亮度滑块" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 多显示器分屏亮度容器（多屏时动态生成额外滑块） -->
+        <div id="extraMonitors" class="extra-monitors hidden"></div>
+
+        <!-- macOS 声音音量模块 -->
+        <section class="module slider-mod" aria-label="系统声音">
+          <div class="mod-head">
+            <span>声音</span>
+            <span id="volumeVal" class="mod-pct">--%</span>
+          </div>
+          <div class="mac-slider-row">
+            <button id="btnMute" class="slider-glyph glyph-btn" type="button" title="点击静音 / 取消静音" aria-label="静音切换">
+              <svg id="volIconOn" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9.4 5.2L5.6 8.3H3v3.4h2.6l3.8 3.1V5.2z" fill="currentColor" stroke="none" />
+                <path d="M12.6 7.7a3.4 3.4 0 0 1 0 4.6" />
+                <path d="M14.9 5.6a6.4 6.4 0 0 1 0 8.8" opacity="0.7" />
+              </svg>
+              <svg id="volIconMute" class="hidden" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9.4 5.2L5.6 8.3H3v3.4h2.6l3.8 3.1V5.2z" fill="currentColor" stroke="none" />
+                <path d="M12.6 7.8l4.2 4.4M16.8 7.8l-4.2 4.4" />
+              </svg>
+            </button>
+            <div class="mac-track">
+              <div id="volumeFill" class="mac-fill"></div>
+              <div id="volumeHandle" class="mac-thumb"></div>
+              <input id="volumeRange" type="range" min="0" max="100" step="1" value="50" aria-label="系统音量滑块" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 底部信息与快捷入口 -->
+        <footer class="footer">
+          <span id="batteryPill" class="bat-label hidden"></span>
+          <div class="foot-actions">
+            <button id="btnSoundSettings" class="foot-ico" type="button" title="Windows 声音设置" aria-label="Windows 声音设置">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
+                <path d="M3 10h2.4M7.5 6v8M11 4v12M14.5 7.5v5M17.5 9.2v1.6" />
+              </svg>
+            </button>
+            <button id="btnWinSettings" class="foot-ico" type="button" title="Windows 系统设置" aria-label="Windows 系统设置">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8.6 2.8h2.8l.4 1.8c.5.1.9.3 1.3.6l1.7-.7 1.4 2.4-1.3 1.2c.1.3.1.6.1.9s0 .6-.1.9l1.3 1.2-1.4 2.4-1.7-.7c-.4.3-.8.5-1.3.6l-.4 1.8H8.6l-.4-1.8c-.5-.1-.9-.3-1.3-.6l-1.7.7-1.4-2.4 1.3-1.2c-.1-.3-.1-.6-.1-.9s0-.6.1-.9L3.8 6.9l1.4-2.4 1.7.7c.4-.3.8-.5 1.3-.6l.4-1.8z" transform="translate(0 1)" />
+                <circle cx="10" cy="10" r="2.2" />
+              </svg>
+            </button>
+            <button id="btnDockSettings" class="foot-ico" type="button" title="Glass Dock 设置" aria-label="Glass Dock 设置">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
+                <rect x="3" y="4.2" width="14" height="11.6" rx="3" />
+                <path d="M6.5 12.6h7" stroke-width="2" />
+              </svg>
+            </button>
+            <button id="btnNativeQuick" class="foot-ico foot-txt" type="button" title="打开 Windows 原生快捷设置 (Win+A)">Win+A</button>
+          </div>
+        </footer>
+      </div>
+
+      <!-- 子视图：Wi-Fi / 蓝牙列表 -->
+      <div id="subView" class="view sub-view hidden" aria-live="polite">
+        <header class="sub-head">
+          <button id="btnSubBack" class="foot-ico" type="button" title="返回" aria-label="返回控制中心">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L7 10l5.5 5.5"/></svg>
+          </button>
+          <strong id="subTitle" class="sub-title">Wi-Fi</strong>
+          <button id="btnSubRefresh" class="foot-ico" type="button" title="刷新列表" aria-label="刷新列表">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16.2 10a6.2 6.2 0 1 1-1.8-4.4" />
+              <path d="M16.4 4.2v3.6h-3.6" />
+            </svg>
+          </button>
+          <button id="subToggle" class="ios-switch" type="button" role="switch" aria-checked="true" aria-label="开关切换">
+            <span></span>
+          </button>
+        </header>
+
+        <div id="subList" class="sub-list"></div>
+
+        <footer class="sub-foot">
+          <button id="btnSubMore" class="sub-more-btn" type="button">更多设置 ›</button>
+        </footer>
+      </div>
+    </div>
+  </div>
+  <script src="theme-apply.js"></script>
+  <script src="control.js"></script>
+</body>
+</html>

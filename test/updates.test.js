@@ -124,6 +124,27 @@ test('downloadReleaseInstaller streams installer, reports progress, and verifies
       () => downloadReleaseInstaller({ fetch: badFetch, tag: 'v1.5.0', destDir: tmpDir }),
       /SHA256 checksum mismatch/
     );
+
+    // SHA256SUMS 缺失时必须直接中止，不允许未校验放行
+    const missingSumFetch = async (url) => {
+      if (url.endsWith('SHA256SUMS.txt')) return { ok: false, status: 404, text: async () => '' };
+      return { ok: true, headers: { get: () => null }, arrayBuffer: async () => payload };
+    };
+    await assert.rejects(
+      () => downloadReleaseInstaller({ fetch: missingSumFetch, tag: 'v1.5.0', destDir: tmpDir }),
+      /SHA256SUMS unavailable/
+    );
+
+    // 取消下载时中止并清理旧包/临时文件
+    const staleFile = path.join(tmpDir, 'Glass-Dock-1.2.0-x64-setup.exe');
+    fs.writeFileSync(staleFile, 'old');
+    const ac = new AbortController();
+    ac.abort();
+    await assert.rejects(
+      () => downloadReleaseInstaller({ fetch: mockFetch, tag: 'v1.5.0', destDir: tmpDir, signal: ac.signal }),
+      /aborted/i
+    );
+    assert.equal(fs.existsSync(staleFile), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

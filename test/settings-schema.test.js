@@ -44,14 +44,16 @@ test('validateShortcutChange normalizes valid keys and blocks conflicts or bare 
 });
 
 test('sanitizeImportedConfig strips invalid types and preserves valid settings and pins', () => {
-  const defaults = { ...DEFAULT_SHORTCUTS, iconSize: 48, tileGap: 4, topbarLayer: 'always', pins: [] };
+  const defaults = { ...DEFAULT_SHORTCUTS, iconSize: 48, tileGap: 4, topbarLayer: 'always', selectedDisplayId: null, pins: [] };
   const res = sanitizeImportedConfig(
     {
       iconSize: 52,
       topbarLayer: 'invalid-layer',
-      searchShortcut: 'Alt+K',
+      selectedDisplayId: '',
+      shortcut: 'Alt+Q',
+      searchShortcut: 'Alt+Q', // 与 shortcut 冲突，不应覆盖为重复值
       pins: [
-        { name: 'Chrome', path: 'C:\\chrome.exe', kind: 'app' },
+        { id: 'pin_1', name: 'Chrome', path: 'C:\\chrome.exe', sourcePath: 'C:\\Desktop\\Chrome.lnk', kind: 'app' },
         { bad: true },
       ],
     },
@@ -59,7 +61,10 @@ test('sanitizeImportedConfig strips invalid types and preserves valid settings a
   );
   assert.equal(res.iconSize, 52);
   assert.equal(res.topbarLayer, 'always');
-  assert.equal(res.searchShortcut, 'Alt+K');
+  assert.equal(res.selectedDisplayId, null);
+  assert.equal(res.searchShortcut, DEFAULT_SHORTCUTS.searchShortcut);
   assert.equal(res.pins.length, 1);
+  assert.equal(res.pins[0].id, 'pin_1');
+  assert.equal(res.pins[0].sourcePath, 'C:\\Desktop\\Chrome.lnk');
   assert.equal(sanitizeImportedConfig(null, defaults), null);
 });

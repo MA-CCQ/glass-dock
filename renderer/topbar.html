@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="topbar.css" />
 </head>
 <body>
@@ -19,7 +20,7 @@
         <!-- 常驻精简核心区：律动条 + 时间/星期 + 输入法 + 电量 -->
         <button id="btnClock" class="clock-btn" title="点击展开月历与日程 · Shift+点击打开系统通知 (Win+N)">
           <span id="eqBars" class="eq-bars paused" aria-hidden="true">
-            <span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span>
           </span>
           <span id="clockText" class="clock-text">00:00</span>
           <span id="dateText" class="date-text"></span>
@@ -29,7 +30,7 @@
 
         <span id="imeBadge" class="ime-badge" title="当前输入法状态">中</span>
 
-        <button id="batGroup" class="bat-group hidden" title="电池电量（点击打开快捷设置）" aria-label="电池电量">
+        <button id="batGroup" class="bat-group hidden" title="电池电量（点击打开控制中心）" aria-label="电池电量">
           <span class="bat-shell">
             <span id="batFill" class="bat-fill"></span>
           </span>
@@ -42,10 +43,12 @@
 
           <button id="mediaMarquee" class="media-marquee empty" type="button" title="点击查看正在播放详情">
             <img id="mediaCover" class="media-cover hidden" alt="" />
-            <div id="mediaTrack" class="media-track">
-              <span id="mediaTitle" class="media-text"></span>
-              <span id="mediaTitleDup" class="media-text media-dup" aria-hidden="true"></span>
-            </div>
+            <span class="media-viewport">
+              <span id="mediaTrack" class="media-track">
+                <span id="mediaTitle" class="media-text"></span>
+                <span id="mediaTitleDup" class="media-text media-dup" aria-hidden="true"></span>
+              </span>
+            </span>
             <span id="mediaProgressBar" class="media-progress" aria-hidden="true"><span id="mediaProgressFill"></span></span>
           </button>
 
@@ -73,7 +76,7 @@
             </svg>
           </button>
 
-          <button id="btnVol" class="icon-btn" title="左键快捷设置 (Win+A) · 滚轮调音量 · 右键静音" aria-label="音量与快捷设置">
+          <button id="btnVol" class="icon-btn" title="左键打开控制中心 · 滚轮调音量 · 右键静音" aria-label="音量与控制中心">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="9.5 5 5.5 8.2 2.8 8.2 2.8 11.8 5.5 11.8 9.5 15 9.5 5" fill="currentColor" />
               <path d="M12.8 7.5a3.8 3.8 0 0 1 0 5" />
@@ -81,7 +84,7 @@
             </svg>
           </button>
 
-          <button id="btnQuick" class="icon-btn" data-net="wifi" title="Wi-Fi / 蓝牙 / 快捷设置 (Win+A)" aria-label="快捷设置">
+          <button id="btnQuick" class="icon-btn" data-net="wifi" title="Wi-Fi / 蓝牙 / 控制中心" aria-label="控制中心">
             <svg class="net-wifi" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
               <path d="M3.2 8.2a9.6 9.6 0 0 1 13.6 0" />
               <path d="M6.2 11.4a5.4 5.4 0 0 1 7.6 0" />
@@ -138,6 +141,7 @@
     </div>
 
   </div>
+  <script src="theme-apply.js"></script>
   <script src="topbar.js"></script>
 </body>
 </html>

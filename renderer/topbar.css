@@ -242,40 +242,64 @@ html, body {
 }
 
 .eq-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 2.2px;
-  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.9px;
+  height: 14px;
+  padding: 0 1px;
+  flex-shrink: 0;
 }
 .eq-bars span {
-  width: 2.2px;
-  height: 9.5px;
-  border-radius: 2px;
-  background: var(--accent);
-  opacity: 0.85;
-  transform-origin: bottom;
-  animation: eqPulse 1.4s ease-in-out infinite;
+  width: 2px;
+  height: 13px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 68%, #ffffff 32%) 0%, var(--accent) 100%);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 42%, transparent);
+  transform-origin: center;
+  will-change: transform, opacity;
+  opacity: 0.92;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
 }
-.eq-bars span:nth-child(2) {
-  height: 12px;
-  animation-delay: 0.22s;
-  background: #a78bfa;
+body.on-light .eq-bars span {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 88%, #0f172a 12%) 0%, var(--accent) 100%);
+  box-shadow: none;
+  opacity: 0.9;
 }
-.eq-bars span:nth-child(3) {
-  height: 7.5px;
-  animation-delay: 0.44s;
-  background: #f472b6;
+.eq-bars span:nth-child(1) { animation: eqWaveA 1.06s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
+.eq-bars span:nth-child(2) { animation: eqWaveB 0.84s cubic-bezier(0.45, 0.05, 0.55, 0.95) -0.28s infinite; }
+.eq-bars span:nth-child(3) { animation: eqWaveC 1.18s cubic-bezier(0.45, 0.05, 0.55, 0.95) -0.52s infinite; }
+.eq-bars span:nth-child(4) { animation: eqWaveD 0.94s cubic-bezier(0.45, 0.05, 0.55, 0.95) -0.18s infinite; }
+@keyframes eqWaveA {
+  0%, 100% { transform: scaleY(0.30); opacity: 0.76; }
+  38% { transform: scaleY(0.76); opacity: 0.96; }
+  70% { transform: scaleY(0.44); opacity: 0.84; }
 }
-@keyframes eqPulse {
-  0%, 100% { transform: scaleY(0.36); }
-  50% { transform: scaleY(1); }
+@keyframes eqWaveB {
+  0%, 100% { transform: scaleY(0.46); opacity: 0.86; }
+  45% { transform: scaleY(1.0); opacity: 1; }
+  78% { transform: scaleY(0.34); opacity: 0.80; }
+}
+@keyframes eqWaveC {
+  0%, 100% { transform: scaleY(0.38); opacity: 0.82; }
+  32% { transform: scaleY(0.90); opacity: 0.98; }
+  66% { transform: scaleY(0.48); opacity: 0.86; }
+}
+@keyframes eqWaveD {
+  0%, 100% { transform: scaleY(0.28); opacity: 0.74; }
+  52% { transform: scaleY(0.68); opacity: 0.94; }
+  80% { transform: scaleY(0.36); opacity: 0.80; }
 }
 .eq-bars.paused span {
   animation: none;
-  transform: scaleY(0.32);
-  opacity: 0.45;
-  transition: transform 0.25s ease, opacity 0.25s ease;
+  box-shadow: none;
+  opacity: 0.36;
+  background: currentColor;
 }
+.eq-bars.paused span:nth-child(1) { transform: scaleY(0.24); }
+.eq-bars.paused span:nth-child(2) { transform: scaleY(0.42); }
+.eq-bars.paused span:nth-child(3) { transform: scaleY(0.34); }
+.eq-bars.paused span:nth-child(4) { transform: scaleY(0.22); }
 
 /* 输入法与电量 */
 .ime-badge {
@@ -323,7 +347,7 @@ button.media-marquee {
   gap: 6px;
   cursor: pointer;
   border-radius: 9px;
-  padding: 2px 5px;
+  padding: 2px 6px 4px;
   transition: background 0.14s ease;
 }
 button.media-marquee:hover { background: var(--hover-bg); }
@@ -340,13 +364,16 @@ button.media-marquee:hover { background: var(--hover-bg); }
   position: absolute;
   left: 6px;
   right: 6px;
-  bottom: 0;
-  height: 2px;
+  bottom: 1px;
+  height: 1.6px;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.16);
   overflow: hidden;
   opacity: 0;
   transition: opacity 0.18s ease;
+}
+body.on-light .media-progress {
+  background: rgba(11, 15, 20, 0.14);
 }
 .media-progress.show { opacity: 1; }
 .media-progress > span {
@@ -405,17 +432,26 @@ button.media-marquee:hover { background: var(--hover-bg); }
   gap: 2px;
 }
 .media-marquee {
-  max-width: 132px;
+  max-width: 158px;
   overflow: hidden;
   display: flex;
   align-items: center;
-  padding-right: 2px;
+  padding-right: 4px;
 }
 .media-marquee.empty {
   display: none;
 }
 .media-marquee.scrolling {
-  width: 132px;
+  width: 158px;
+}
+.media-viewport {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+}
+.media-marquee.scrolling .media-viewport {
   -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 10px, #000 calc(100% - 10px), transparent 100%);
   mask-image: linear-gradient(to right, transparent 0%, #000 10px, #000 calc(100% - 10px), transparent 100%);
 }
@@ -489,3 +525,47 @@ button.media-marquee:hover { background: var(--hover-bg); }
   .eq-bars span { animation: none; transform: scaleY(0.75); }
   .pill, .island-drawer { transition: none; }
 }
+
+/* === v1.6.0 统一 Design Tokens 与顶栏信息密度三档 === */
+.pill-backdrop {
+  filter: blur(var(--gd-glass-blur, 22px)) saturate(1.75) brightness(1.03);
+}
+body[data-glass="subtle"] .pill {
+  background: rgba(20, 24, 32, 0.48);
+}
+body[data-glass="subtle"].on-light .pill {
+  background: rgba(244, 247, 252, 0.54);
+}
+body[data-glass="vivid"] .pill {
+  background: rgba(16, 20, 28, 0.80);
+}
+body[data-glass="vivid"].on-light .pill {
+  background: rgba(242, 246, 252, 0.86);
+}
+.icon-btn.active,
+.cpu-stat.active,
+.dock-btn.active,
+.taskbar-btn.active {
+  color: var(--gd-active-accent, var(--accent));
+}
+.media-progress > span {
+  background: var(--gd-active-accent, var(--accent));
+}
+
+/* 精简模式：窄屏不拥挤，保留时钟、输入法、电量、媒体三键、托盘、控制中心、搜索与 Dock */
+body[data-density="compact"] #dateText,
+body[data-density="compact"] #mediaMarquee,
+body[data-density="compact"] #cpuStat,
+body[data-density="compact"] #memStat,
+body[data-density="compact"] #btnVol,
+body[data-density="compact"] #btnStart,
+body[data-density="compact"] #btnTaskbar {
+  display: none !important;
+}
+
+/* 标准模式：隐藏低频的内存与开始按钮（点击 CPU 可看全部详情） */
+body[data-density="standard"] #memStat,
+body[data-density="standard"] #btnStart {
+  display: none !important;
+}
+/* 完整模式：全部展示 */

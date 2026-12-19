@@ -45,3 +45,16 @@ test('searchItems returns quick access suggestions when query is empty', () => {
   assert.ok(res.length > 0);
   assert.equal(res[0].type, 'window');
 });
+
+test('searchItems deduplicates Start Menu apps by name and filters uninstall shortcuts unless explicitly queried', () => {
+  const startMenu = [
+    { name: '腾讯会议', fileName: '腾讯会议.lnk', path: 'C:\\Users\\Demo\\Start Menu\\腾讯会议.lnk', kind: 'app' },
+    { name: '腾讯会议', fileName: '腾讯会议.lnk', path: 'C:\\ProgramData\\Start Menu\\腾讯会议.lnk', kind: 'app' },
+    { name: '卸载 腾讯会议', fileName: '卸载 腾讯会议.lnk', path: 'C:\\ProgramData\\Start Menu\\卸载 腾讯会议.lnk', kind: 'app' },
+  ];
+  const normal = searchItems({ query: '腾讯', startMenu });
+  assert.deepEqual(normal.map((r) => r.title), ['腾讯会议']);
+
+  const uninstall = searchItems({ query: '卸载 腾讯', startMenu });
+  assert.ok(uninstall.some((r) => r.title === '卸载 腾讯会议'));
+});

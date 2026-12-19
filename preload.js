@@ -10,9 +10,9 @@ contextBridge.exposeInMainWorld('dock', {
   leaveWindowPicker: (groupKey) => ipcRenderer.send('win-picker-leave', groupKey),
   showWindowPicker: (req) => ipcRenderer.send('win-picker-show', req),
   hideWindowPicker: (opts) => ipcRenderer.send('win-picker-hide', opts),
-  reorderPin: (fromIndex, toIndex) => ipcRenderer.send('pin-reorder', { fromIndex, toIndex }),
-  unpinPin: (index) => ipcRenderer.send('pin-unpin', index),
-  pinPaths: (paths, insertIndex) => ipcRenderer.send('pin-drop-files', { paths, insertIndex }),
+  reorderPin: (fromOrReq, toIndex) => ipcRenderer.send('pin-reorder', typeof fromOrReq === 'object' && fromOrReq ? fromOrReq : { fromIndex: fromOrReq, toIndex }),
+  unpinPin: (ref) => ipcRenderer.send('pin-unpin', ref),
+  pinPaths: (paths, insertIndex, beforePinId) => ipcRenderer.send('pin-drop-files', { paths, insertIndex, beforePinId }),
   getPathForFile: (file) => {
     try { return webUtils && typeof webUtils.getPathForFile === 'function' ? webUtils.getPathForFile(file) : (file && file.path) || ''; } catch { return ''; }
   },
@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('topbar', {
   onStatus: (cb) => ipcRenderer.on('topbar-status', (_e, s) => cb(s)),
   onBackdrop: (cb) => ipcRenderer.on('topbar-backdrop', (_e, light) => cb(light)),
   onBackdropImage: (cb) => ipcRenderer.on('topbar-backdrop-image', (_e, url) => cb(url)),
+  onAppearance: (cb) => ipcRenderer.on('appearance', (_e, a) => cb(a)),
 });
 
 contextBridge.exposeInMainWorld('trayPopup', {
@@ -66,11 +67,14 @@ contextBridge.exposeInMainWorld('winPicker', {
 contextBridge.exposeInMainWorld('sysinfo', {
   getData: () => ipcRenderer.invoke('sysinfo-get-data'),
   action: (name) => ipcRenderer.send('sysinfo-action', name),
+  killProcess: (pid, name) => ipcRenderer.invoke('sysinfo-kill-process', { pid, name }),
+  seekMedia: (positionSec) => ipcRenderer.send('sysinfo-seek-media', positionSec),
   hide: () => ipcRenderer.send('sysinfo-hide'),
   onData: (cb) => ipcRenderer.on('sysinfo-data', (_e, d) => cb(d)),
   onVisible: (cb) => ipcRenderer.on('sysinfo-visible', (_e, v) => cb(v)),
   onBackdrop: (cb) => ipcRenderer.on('sysinfo-backdrop', (_e, light) => cb(light)),
   onBackdropImage: (cb) => ipcRenderer.on('sysinfo-backdrop-image', (_e, url) => cb(url)),
+  onAppearance: (cb) => ipcRenderer.on('appearance', (_e, a) => cb(a)),
 });
 
 contextBridge.exposeInMainWorld('calendarPopup', {
@@ -93,10 +97,27 @@ contextBridge.exposeInMainWorld('searchBox', {
   onVisible: (cb) => ipcRenderer.on('search-visible', (_e, v) => cb(v)),
   onBackdrop: (cb) => ipcRenderer.on('search-backdrop', (_e, light) => cb(light)),
   onBackdropImage: (cb) => ipcRenderer.on('search-backdrop-image', (_e, url) => cb(url)),
+  onAppearance: (cb) => ipcRenderer.on('appearance', (_e, a) => cb(a)),
 });
 
 contextBridge.exposeInMainWorld('onboarding', {
   getState: () => ipcRenderer.invoke('onboarding-get-state'),
   apply: (patch) => ipcRenderer.invoke('onboarding-apply', patch),
   finish: () => ipcRenderer.send('onboarding-finish'),
+});
+
+contextBridge.exposeInMainWorld('controlCenter', {
+  getData: () => ipcRenderer.invoke('control-get-data'),
+  listWifi: () => ipcRenderer.invoke('control-list-wifi'),
+  listBluetooth: () => ipcRenderer.invoke('control-list-bluetooth'),
+  connectWifi: (ssid) => ipcRenderer.invoke('control-connect-wifi', ssid),
+  disconnectWifi: () => ipcRenderer.invoke('control-disconnect-wifi'),
+  disconnectBluetooth: (name) => ipcRenderer.invoke('control-disconnect-bt', name),
+  action: (name, value) => ipcRenderer.send('control-action', { name, value }),
+  hide: () => ipcRenderer.send('control-hide'),
+  onData: (cb) => ipcRenderer.on('control-data', (_e, d) => cb(d)),
+  onVisible: (cb) => ipcRenderer.on('control-visible', (_e, v) => cb(v)),
+  onBackdrop: (cb) => ipcRenderer.on('control-backdrop', (_e, light) => cb(light)),
+  onBackdropImage: (cb) => ipcRenderer.on('control-backdrop-image', (_e, url) => cb(url)),
+  onAppearance: (cb) => ipcRenderer.on('appearance', (_e, a) => cb(a)),
 });

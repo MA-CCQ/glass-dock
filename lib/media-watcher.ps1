@@ -65,9 +65,11 @@ $script:lastCoverData = ''
 
 function Get-CoverDataUrl($thumbRef, $cacheKey) {
   if (-not $cacheKey) { return '' }
-  if ($cacheKey -eq $script:lastCoverKey) { return $script:lastCoverData }
-  $script:lastCoverKey = $cacheKey
-  $script:lastCoverData = ''
+  if ($cacheKey -eq $script:lastCoverKey -and $script:lastCoverData) { return $script:lastCoverData }
+  if ($cacheKey -ne $script:lastCoverKey) {
+    $script:lastCoverKey = $cacheKey
+    $script:lastCoverData = ''
+  }
   if (-not $thumbRef -or -not $asTaskGeneric) { return '' }
   try {
     $stTask = $asTaskGeneric.MakeGenericMethod([Windows.Storage.Streams.IRandomAccessStreamWithContentType]).Invoke($null, @($thumbRef.OpenReadAsync()))

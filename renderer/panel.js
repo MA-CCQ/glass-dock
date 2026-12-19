@@ -441,6 +441,7 @@ function tile(item, onContext, isFresh = false, opts = null) {
   btn._onContext = onContext;
   btn._baseTitle = item.name;
   btn._itemPath = item.path || '';
+  btn._pinId = item.id || '';
   if (opts && opts.dragRole) {
     btn._dragRole = opts.dragRole;
     btn._pinIndex = typeof opts.pinIndex === 'number' ? opts.pinIndex : -1;
@@ -576,7 +577,7 @@ function render(state) {
   loupe.detach();
   pinsEl.replaceChildren(
     ...state.pins.map((p, i) =>
-      tile(p, (pos) => window.dock.context({ type: 'pin', index: i, ...pos }), false, { showRunDot: true, dragRole: 'pin', pinIndex: i })
+      tile(p, (pos) => window.dock.context({ type: 'pin', id: p.id || '', path: p.path, index: i, ...pos }), false, { showRunDot: true, dragRole: 'pin', pinIndex: i })
     )
   );
   if (!state.pins.length) {
@@ -895,6 +896,7 @@ if (shellEl) {
       tile: hitTile,
       role: hitTile._dragRole,
       pinIndex: hitTile._pinIndex,
+      pinId: hitTile._pinId || '',
       itemPath: hitTile._itemPath || '',
       startX: e.clientX,
       startY: e.clientY,
@@ -945,17 +947,25 @@ if (shellEl) {
     }
     if (st.role === 'pin') {
       if (st.willUnpin && window.dock.unpinPin) {
-        window.dock.unpinPin(st.pinIndex);
+        window.dock.unpinPin({ id: st.pinId, path: st.itemPath, index: st.pinIndex });
         announceDock(`已取消固定 ${st.tile._baseTitle || ''}`);
       } else if (st.slot && !st.slot.isNoOp && window.dock.reorderPin) {
         const pinTiles = Array.from(pinsEl.querySelectorAll('.tile'));
         const refNode = pinTiles[st.slot.insertBeforeIndex] || null;
+        const targetTile = pinTiles[st.slot.targetIndex] || null;
         flipMoveTile(pinsEl, st.tile, refNode);
-        window.dock.reorderPin(st.pinIndex, st.slot.targetIndex);
+        window.dock.reorderPin({
+          fromId: st.pinId,
+          toId: targetTile ? targetTile._pinId || '' : '',
+          fromIndex: st.pinIndex,
+          toIndex: st.slot.targetIndex,
+        });
         announceDock(`已将 ${st.tile._baseTitle || ''} 移动到第 ${st.slot.targetIndex + 1} 位`);
       }
     } else if (st.role === 'desk' && st.slot && st.itemPath && window.dock.pinPaths) {
-      window.dock.pinPaths([st.itemPath], st.slot.insertBeforeIndex);
+      const pinTiles = Array.from(pinsEl.querySelectorAll('.tile'));
+      const beforeTile = pinTiles[st.slot.insertBeforeIndex] || null;
+      window.dock.pinPaths([st.itemPath], st.slot.insertBeforeIndex, beforeTile ? beforeTile._pinId || '' : '');
       announceDock(`已固定 ${st.tile._baseTitle || ''} 到常用`);
     }
   };
@@ -1000,7 +1010,9 @@ if (shellEl) {
     }
     if (paths.length && window.dock.pinPaths) {
       const slot = computePinDropSlot(e.clientX, -1);
-      window.dock.pinPaths(paths, slot.insertBeforeIndex);
+      const pinTiles = Array.from(pinsEl.querySelectorAll('.tile'));
+      const beforeTile = pinTiles[slot.insertBeforeIndex] || null;
+      window.dock.pinPaths(paths, slot.insertBeforeIndex, beforeTile ? beforeTile._pinId || '' : '');
       announceDock(`已固定 ${paths.length} 个项目到 Dock`);
     }
   });
@@ -1071,7 +1083,13 @@ document.addEventListener('keydown', (e) => {
       const nextIdx = pinIdx + (e.key === 'ArrowRight' ? 1 : -1);
       if (pinIdx >= 0 && nextIdx >= 0 && nextIdx < pinTiles.length) {
         e.preventDefault();
-        window.dock.reorderPin(pinIdx, nextIdx);
+        const targetTile = pinTiles[nextIdx];
+        window.dock.reorderPin({
+          fromId: focused._pinId || '',
+          toId: targetTile ? targetTile._pinId || '' : '',
+          fromIndex: pinIdx,
+          toIndex: nextIdx,
+        });
         announceDock(`已将 ${focused._baseTitle || ''} 移动到第 ${nextIdx + 1} 位`);
         setTimeout(() => {
           const updated = pinsEl.querySelectorAll('.tile')[nextIdx];

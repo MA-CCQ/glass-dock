@@ -7,6 +7,8 @@ const listEl = document.getElementById('resultList');
 let items = [];
 let selectedIndex = 0;
 let querySeq = 0;
+let isComposing = false;
+let inputDebounceTimer = null;
 
 const CAT_GLYPH = {
   运行中: '🪟',
@@ -96,7 +98,27 @@ function executeSelected(idx = selectedIndex) {
   window.searchBox.execute(item);
 }
 
-inputEl.addEventListener('input', () => runQuery(inputEl.value));
+function scheduleQuery(text, immediate = false) {
+  clearTimeout(inputDebounceTimer);
+  if (immediate || !String(text || '').trim()) {
+    runQuery(text);
+    return;
+  }
+  inputDebounceTimer = setTimeout(() => {
+    inputDebounceTimer = null;
+    runQuery(inputEl.value);
+  }, 120);
+}
+
+inputEl.addEventListener('compositionstart', () => { isComposing = true; });
+inputEl.addEventListener('compositionend', () => {
+  isComposing = false;
+  scheduleQuery(inputEl.value, true);
+});
+inputEl.addEventListener('input', (e) => {
+  if (isComposing || (e && e.isComposing)) return;
+  scheduleQuery(inputEl.value, false);
+});
 inputEl.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     e.preventDefault();
@@ -122,6 +144,11 @@ inputEl.addEventListener('keydown', (e) => {
 });
 
 if (window.searchBox) {
+  if (window.searchBox.onAppearance) {
+    window.searchBox.onAppearance((a) => {
+      if (window.applyGlassTokens) window.applyGlassTokens(a);
+    });
+  }
   window.searchBox.onVisible((v) => {
     cardEl.classList.toggle('in', Boolean(v));
     if (v) {

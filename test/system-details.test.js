@@ -5,6 +5,7 @@ const {
   friendlyMediaSource,
   formatDuration,
   formatBytesPerSec,
+  isVirtualNetworkAdapter,
   parseSystemDetailsPayload,
 } = require('../lib/system-details');
 
@@ -54,4 +55,12 @@ test('parseSystemDetailsPayload ranks processes and computes network throughput 
   assert.equal(second.snapshot.netTxBps, 5000);
   assert.equal(second.snapshot.topByCpu[0].name, 'chrome');
   assert.ok(second.snapshot.topByCpu[0].cpuPct > 0);
+});
+
+test('isVirtualNetworkAdapter filters VPN/tunnel/virtual adapters while keeping physical NICs', () => {
+  assert.equal(isVirtualNetworkAdapter('WLAN', 'Intel(R) Wi-Fi 6E AX211 160MHz', 'Wireless80211'), false);
+  assert.equal(isVirtualNetworkAdapter('以太网', 'Realtek PCIe GbE Family Controller', 'Ethernet'), false);
+  assert.equal(isVirtualNetworkAdapter('FlClash', 'Wintun Userspace Tunnel', 'Tunnel'), true);
+  assert.equal(isVirtualNetworkAdapter('vEthernet (WSL)', 'Hyper-V Virtual Ethernet Adapter', 'Ethernet'), true);
+  assert.equal(isVirtualNetworkAdapter('VMware Network Adapter VMnet8', '', 'Ethernet'), true);
 });

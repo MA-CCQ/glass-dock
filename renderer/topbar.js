@@ -22,6 +22,7 @@ const mediaTitleDupEl = document.getElementById('mediaTitleDup');
 const btnPlayEl = document.getElementById('btnPlay');
 const playIconEl = document.getElementById('playIcon');
 let lastMediaLabel = null;
+let lastMediaCover = '';
 
 const PLAY_SVG_INNER = '<path d="M5 4.2l8.5 4.8L5 13.8V4.2z"/>';
 const PAUSE_SVG_INNER = '<rect x="4.6" y="4" width="3.2" height="10" rx="1"/><rect x="10.2" y="4" width="3.2" height="10" rx="1"/>';
@@ -83,12 +84,12 @@ document.getElementById('btnNext').addEventListener('click', () => window.topbar
 document.getElementById('btnStart').addEventListener('click', () => window.topbar.action('openStartMenu'));
 btnDock.addEventListener('click', () => window.topbar.action('toggleDock'));
 btnTray.addEventListener('click', () => window.topbar.action('openTrayOverflow'));
-btnQuick.addEventListener('click', () => window.topbar.action('openQuickSettings'));
-batGroupEl.addEventListener('click', () => window.topbar.action('openQuickSettings'));
+btnQuick.addEventListener('click', () => window.topbar.action('toggleControlCenter'));
+batGroupEl.addEventListener('click', () => window.topbar.action('toggleControlCenter'));
 btnTaskbar.addEventListener('click', () => window.topbar.action('toggleNativeTaskbar'));
 
 const btnVol = document.getElementById('btnVol');
-btnVol.addEventListener('click', () => window.topbar.action('openQuickSettings'));
+btnVol.addEventListener('click', () => window.topbar.action('toggleControlCenter'));
 btnVol.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   e.stopPropagation();
@@ -191,12 +192,16 @@ function applyStatus(data) {
     if (playIconEl) playIconEl.innerHTML = playing ? PAUSE_SVG_INNER : PLAY_SVG_INNER;
     if (btnPlayEl) btnPlayEl.title = playing ? '暂停' : '播放';
     if (mediaCoverEl) {
-      if (data.media.cover) {
-        mediaCoverEl.src = data.media.cover;
-        mediaCoverEl.classList.remove('hidden');
-      } else {
-        mediaCoverEl.classList.add('hidden');
-        mediaCoverEl.removeAttribute('src');
+      const nextCover = data.media.cover || '';
+      if (nextCover !== lastMediaCover) {
+        lastMediaCover = nextCover;
+        if (nextCover) {
+          mediaCoverEl.src = nextCover;
+          mediaCoverEl.classList.remove('hidden');
+        } else {
+          mediaCoverEl.classList.add('hidden');
+          mediaCoverEl.removeAttribute('src');
+        }
       }
     }
     if (mediaProgressBarEl && mediaProgressFillEl) {
@@ -242,6 +247,12 @@ window.__expandIsland = (on) => pillIsland.classList.toggle('expanded', Boolean(
 
 if (window.topbar) {
   window.topbar.onStatus(applyStatus);
+  if (window.topbar.onAppearance) {
+    window.topbar.onAppearance((a) => {
+      if (window.applyGlassTokens) window.applyGlassTokens(a);
+      requestAnimationFrame(syncLayoutAndRects);
+    });
+  }
   window.topbar.onBackdrop((light) => document.body.classList.toggle('on-light', Boolean(light)));
   window.topbar.onBackdropImage((url) => {
     const img = pillIsland.querySelector('.pill-backdrop');

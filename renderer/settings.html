@@ -23,6 +23,13 @@
       <h1>顶部栏与底栏</h1>
       <div class="group">
         <label>显示顶部栏<input type="checkbox" id="topbarEnabled"></label>
+        <label><span>顶栏信息密度<small>窄屏推荐使用「精简」，大屏可开启「完整」。</small></span>
+          <select id="topbarDensity">
+            <option value="compact">精简</option>
+            <option value="standard">标准</option>
+            <option value="full">完整</option>
+          </select>
+        </label>
         <label>显示层级<select id="topbarLayer"><option value="always">始终置顶</option><option value="normal">窗口后方</option><option value="desktop">仅桌面显示</option></select></label>
         <label>为顶部栏预留空间<input type="checkbox" id="reserveTopWorkArea"></label>
         <div id="appRule" class="row" hidden><span id="currentApp"></span><button data-action="excludeCurrent">取消置顶</button></div>
@@ -70,6 +77,8 @@
         <label><span>热区宽度<small id="hotZoneWidthVal">320 px</small></span><input type="range" id="hotZoneWidth" min="200" max="800" step="20"></label>
         <label><span>驻留唤起延迟<small id="dwellMsVal">200 ms</small></span><input type="range" id="dwellMs" min="40" max="500" step="20"></label>
       </div>
+      <h2>控制中心磁贴</h2>
+      <div class="group" id="controlTilesEditor"></div>
     </section>
 
     <section id="focus" hidden>

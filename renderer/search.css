@@ -123,3 +123,12 @@ body { padding: 20px; }
   padding: 7px 16px; border-top: 1px solid var(--border);
   font-size: 11px; color: var(--fg-dim);
 }
+
+/* === v1.6.0 统一 Design Tokens === */
+.backdrop-img {
+  filter: blur(var(--gd-glass-blur, 26px)) saturate(1.45);
+}
+.result.active {
+  background: rgba(var(--gd-active-accent-rgb, 96, 165, 250), 0.22);
+  border-color: rgba(var(--gd-active-accent-rgb, 96, 165, 250), 0.48);
+}

@@ -1,5 +1,5 @@
 // Glass Dock —— 液态玻璃桌面壳（顶部三段胶囊状态栏 + 底部全功能放大镜 Dock）
-const { app, utilityProcess, BrowserWindow, screen, ipcMain, shell, Menu, globalShortcut, dialog, nativeImage, nativeTheme, net, Notification } = require('electron');
+const { app, utilityProcess, BrowserWindow, screen, ipcMain, shell, Menu, globalShortcut, dialog, nativeImage, nativeTheme, net, Notification, clipboard } = require('electron');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -16,8 +16,45 @@ const {
   dipRectToPhysicalOnDisplay,
 } = require('./lib/display-manager');
 const { reorderArray, clampInsertIndex } = require('./lib/dock-reorder');
-const { friendlyMediaSource, fetchSystemDetailsAsync } = require('./lib/system-details');
-const { normalizeReminders, addReminder, toggleReminder, deleteReminder, dueRemindersForNow } = require('./lib/calendar');
+const {
+  makePinId,
+  makePinnedCopyName,
+  canDeletePinnedCopy,
+  findPinIndex,
+  reorderPinsByRef,
+  resolveInsertIndexById,
+  isDesktopItemPinned,
+  isPathAlreadyPinned,
+  atomicWriteJson,
+  readJsonWithBackup,
+  sanitizeLoadedConfig,
+} = require('./lib/pin-store');
+const { friendlyMediaSource, fetchSystemDetailsAsync, isProtectedProcessName } = require('./lib/system-details');
+const { lookupNeteaseTrackLocal, parsePlayerTitle } = require('./lib/media-metadata');
+const {
+  createControlCenter,
+  formatBatteryLabel,
+  listWifiAsync,
+  connectWifiAsync,
+  disconnectWifiAsync,
+  listBluetoothAsync,
+  disconnectBluetoothAsync,
+} = require('./lib/control-center');
+const { createClipboardHistory } = require('./lib/clipboard-history');
+const { computeWindowLayoutBounds } = require('./lib/window-layout');
+const clipboardHistory = createClipboardHistory({ maxItems: 20 });
+let lastClipboardText = '';
+function sampleClipboardText() {
+  try {
+    const txt = clipboard && typeof clipboard.readText === 'function' ? clipboard.readText() : '';
+    if (txt && txt !== lastClipboardText) {
+      lastClipboardText = txt;
+      clipboardHistory.add(txt);
+    }
+  } catch {}
+}
+setInterval(sampleClipboardText, 1600);
+const { formatDateKey, normalizeReminders, addReminder, toggleReminder, deleteReminder, markRemindersNotified, dueRemindersForNow } = require('./lib/calendar');
 const { searchItems } = require('./lib/search-engine');
 const {
   DEFAULT_SHORTCUTS,
@@ -26,9 +63,9 @@ const {
   sanitizeImportedConfig,
 } = require('./lib/settings-schema');
 
-// 统一用户数据目录：安装版默认会变成 %APPDATA%\Glass Dock，这里固定为 glass-dock，
-// 保证已经固定的图标、配置、托盘图标缓存在安装后依然保留
+// 统一用户数据目录与 Windows Toast AppUserModelId，确保安装版与便携版配置及通知身份一致
 try { app.setPath('userData', path.join(app.getPath('appData'), 'glass-dock')); } catch {}
+try { if (typeof app.setAppUserModelId === 'function') app.setAppUserModelId('com.bbing.glassdock'); } catch {}
 
 const IS_SELFTEST = process.argv.includes('--selftest') || process.argv.includes('--selftest-topbar') || process.argv.includes('--selftest-tray') || process.argv.includes('--selftest-picker');
 if (!IS_SELFTEST && !app.requestSingleInstanceLock()) {
@@ -71,6 +108,13 @@ const DEFAULT_CONFIG = {
   magnifierEnabled: true,
   glassStrength: 'standard',
   accentColor: 'blue',
+  topbarDensity: 'standard',
+  controlTiles: [
+    { id: 'wifi', visible: true },
+    { id: 'bt', visible: true },
+    { id: 'focus', visible: true },
+    { id: 'taskbar', visible: true },
+  ],
   onboardingDone: false,
 };
 
@@ -97,6 +141,7 @@ const updates = createUpdateChecker({
   remember: tag => { config.lastUpdatePrompt = tag; saveConfig(); },
   onUpdateFound: tag => { latestUpdateTag = tag || ''; notifySettings(); },
   download: tag => startInAppUpdateDownload(tag),
+  isPortable: () => Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
 });
 // 调试日志（仅 --selftest / --trace-log 时写入）
 const DEBUG = process.argv.includes('--selftest') || process.argv.includes('--trace-log');
@@ -162,6 +207,9 @@ let topbarStatus = {
   media: { playing: false, title: '', artist: '' },
 };
 let mediaProc = null;
+let mediaStopping = false;
+let mediaRetryTimer = null;
+let mediaRetryCount = 0;
 let mediaState = { playing: false, title: '', artist: '' };
 let mediaGraceUntil = 0; // 点击播放/暂停后的短暂宽限期，避免音频淡出瞬间图标回弹
 let topbarRects = [];
@@ -194,10 +242,15 @@ let prevDesktopState = false;
 
 function loadConfig() {
   try {
-    const loaded = { ...DEFAULT_CONFIG, ...JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) };
+    const { data, recoveredFromBackup } = readJsonWithBackup(CONFIG_FILE, { fsImpl: fs });
+    if (!data) return { ...DEFAULT_CONFIG };
+    const { config: loaded, repaired } = sanitizeLoadedConfig(data, DEFAULT_CONFIG);
     const migrated = migrateShellPins(loaded.pins);
     if (migrated.changed) {
       loaded.pins = migrated.pins;
+      configNeedsSave = true;
+    }
+    if (recoveredFromBackup || repaired) {
       configNeedsSave = true;
     }
     return loaded;
@@ -206,8 +259,7 @@ function loadConfig() {
   }
 }
 function saveConfig() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), 'utf8');
+  atomicWriteJson(CONFIG_FILE, config, { backup: true, fsImpl: fs });
 }
 
 // ---------- 全屏检测（精准区分真正的全屏游戏/F11全屏视频 vs 普通最大化触底窗口） ----------
@@ -317,8 +369,7 @@ function scanDesktop() {
     const names = new Set(items.map((i) => i.fileName.toLowerCase()));
     items = items.concat(scanDir(PUBLIC_DESKTOP).filter((i) => !names.has(i.fileName.toLowerCase())));
   }
-  const pinned = new Set(config.pins.map((p) => p.fileName.toLowerCase()));
-  items = items.filter((i) => !pinned.has(i.fileName.toLowerCase()));
+  items = items.filter((i) => !isDesktopItemPinned(i, config.pins, PIN_DIR));
   // 文件夹在前，其余按新建时间倒序（新东西排最前面）
   const rank = (i) => (i.kind === 'folder' ? 0 : 1);
   items.sort((a, b) => rank(a) - rank(b) || b.time - a.time);
@@ -329,15 +380,25 @@ function scanDesktop() {
 function pinItem(item, insertIndex = -1) {
   fs.mkdirSync(PIN_DIR, { recursive: true });
   const ext = path.extname(item.path).toLowerCase();
+  const sourcePath = item.sourcePath || item.path;
   let target = item.path;
-  // 快捷方式复制一份到程序目录，以后桌面上删掉也不影响
+  // 快捷方式按路径哈希命名复制到程序目录，防止同名快捷方式互相覆盖
   if (['.lnk', '.url', '.appref-ms'].includes(ext)) {
-    target = path.join(PIN_DIR, item.fileName);
+    const copyName = makePinnedCopyName(item.fileName, sourcePath);
+    target = path.join(PIN_DIR, copyName);
     if (path.resolve(item.path).toLowerCase() !== path.resolve(target).toLowerCase()) {
       fs.copyFileSync(item.path, target);
     }
   }
-  const entry = { name: item.name, fileName: item.fileName, path: target, kind: item.kind };
+  const existingIds = new Set(config.pins.map((p) => p && p.id).filter(Boolean));
+  const entry = {
+    id: makePinId({ name: item.name, path: target, sourcePath }, existingIds),
+    name: item.name,
+    fileName: item.fileName,
+    path: target,
+    sourcePath,
+    kind: item.kind,
+  };
   const idx = insertIndex >= 0 ? clampInsertIndex(insertIndex, config.pins.length) : config.pins.length;
   config.pins.splice(idx, 0, entry);
   saveConfig();
@@ -346,8 +407,7 @@ function pinPathAt(filePath, insertIndex = -1) {
   const raw = String(filePath || '').trim();
   if (!raw) return false;
   if (isShellUri(raw)) {
-    const exists = config.pins.some((p) => String(p.path || '').toLowerCase() === raw.toLowerCase());
-    if (exists) return false;
+    if (isPathAlreadyPinned(raw, config.pins)) return false;
     pinItem({ name: '回收站', fileName: raw, path: raw, kind: 'recyclebin' }, insertIndex);
     return true;
   }
@@ -357,20 +417,22 @@ function pinPathAt(filePath, insertIndex = -1) {
     const fileName = path.basename(raw);
     const kind = kindOf(raw, st.isDirectory());
     const name = displayName(fileName, kind);
-    const already = config.pins.some(
-      (p) => String(p.path || '').toLowerCase() === raw.toLowerCase() || String(p.fileName || '').toLowerCase() === fileName.toLowerCase()
-    );
-    if (already) return false;
+    if (isPathAlreadyPinned(raw, config.pins)) return false;
     pinItem({ name, fileName, path: raw, kind }, insertIndex);
     return true;
   } catch {
     return false;
   }
 }
-function unpinItem(index) {
-  const [p] = config.pins.splice(index, 1);
-  if (p && p.path.startsWith(PIN_DIR)) fs.rmSync(p.path, { force: true });
+function unpinItem(ref) {
+  const idx = findPinIndex(config.pins, ref);
+  if (idx < 0 || idx >= config.pins.length) return false;
+  const [p] = config.pins.splice(idx, 1);
+  if (p && canDeletePinnedCopy(config.pins, p, PIN_DIR)) {
+    fs.rmSync(p.path, { force: true });
+  }
   saveConfig();
+  return true;
 }
 // 递归收集开始菜单里的快捷方式（桌面上已删掉的软件也能找到）
 function scanStartMenu() {
@@ -408,7 +470,7 @@ const { iconFor, iconForExe, read: readIcon } = require('./lib/icons').createIco
 async function refresh() {
   const pins = config.pins.filter((p) => isShellUri(p.path) || fs.existsSync(p.path));
   const desk = scanDesktop();
-  const withIcon = async (list) => Promise.all(list.map(async (i) => ({ name: i.name, path: i.path, kind: i.kind, icon: await iconFor(i) })));
+  const withIcon = async (list) => Promise.all(list.map(async (i) => ({ id: i.id || '', name: i.name, path: i.path, kind: i.kind, icon: await iconFor(i) })));
   state = { pins: await withIcon(pins), desk: await withIcon(desk) };
   log('refresh', desk.map((d) => d.name));
   layoutPanel();
@@ -649,6 +711,113 @@ async function pollShellState() {
   if (topbarEnabled()) refreshTopbarStatus();
 }
 
+const coverDataCache = new Map(); // picUrl -> dataUrl
+const coverFailAt = new Map(); // picUrl -> timestamp
+const coverInFlight = new Set();
+let lastFallbackTrackKey = '';
+let lastFallbackTrackMeta = null;
+let lastMediaTickAt = 0;
+
+function fetchCoverDataUrlAsync(picUrl) {
+  if (!picUrl || typeof net === 'undefined' || !net || typeof net.fetch !== 'function') return;
+  if (coverDataCache.has(picUrl) || coverInFlight.has(picUrl)) return;
+  const failed = coverFailAt.get(picUrl) || 0;
+  if (failed && Date.now() - failed < 60000) return;
+  coverInFlight.add(picUrl);
+  net.fetch(picUrl, { credentials: 'omit' }).then(async (res) => {
+    if (!res || !res.ok) throw new Error('cover fetch failed');
+    const ctypeRaw = String((res.headers && res.headers.get && res.headers.get('content-type')) || 'image/jpeg').split(';')[0].trim().toLowerCase();
+    const ctype = ctypeRaw === 'image/jpg' ? 'image/jpeg' : ctypeRaw;
+    if (!ctype.startsWith('image/')) throw new Error('not an image');
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf.length > 2 * 1024 * 1024) throw new Error('invalid cover size');
+    const url = `data:${ctype};base64,${buf.toString('base64')}`;
+    coverDataCache.set(picUrl, url);
+    if (coverDataCache.size > 32) {
+      const firstKey = coverDataCache.keys().next().value;
+      if (firstKey) coverDataCache.delete(firstKey);
+    }
+    coverFailAt.delete(picUrl);
+    if (lastFallbackTrackMeta && lastFallbackTrackMeta.picUrl === picUrl) {
+      topbarStatus.media = buildCurrentMediaStatus();
+      sendTopbarStatus();
+      if (sysinfoVisible) pushSysinfoData();
+    }
+  }).catch(() => {
+    coverFailAt.set(picUrl, Date.now());
+  }).finally(() => {
+    coverInFlight.delete(picUrl);
+  });
+}
+
+function buildCurrentMediaStatus() {
+  if (mediaState.title) {
+    return {
+      playing: Boolean(mediaState.playing),
+      title: mediaState.title,
+      artist: mediaState.artist || '',
+      albumName: '',
+      sourceApp: mediaState.sourceApp || '',
+      sourceLabel: friendlyMediaSource(mediaState.sourceApp || ''),
+      positionSec: Number(mediaState.positionSec) || 0,
+      durationSec: Number(mediaState.durationSec) || 0,
+      cover: mediaState.cover || '',
+    };
+  }
+  const fallbackTitle = win32.getMusicPlayerTitle();
+  if (!fallbackTitle) {
+    lastFallbackTrackKey = '';
+    lastFallbackTrackMeta = null;
+    lastMediaTickAt = 0;
+    return {
+      playing: Boolean(mediaState.playing),
+      title: '',
+      artist: '',
+      sourceApp: '',
+      sourceLabel: '',
+      positionSec: 0,
+      durationSec: 0,
+      cover: '',
+    };
+  }
+  if (fallbackTitle !== lastFallbackTrackKey) {
+    lastFallbackTrackKey = fallbackTitle;
+    lastFallbackTrackMeta = lookupNeteaseTrackLocal(fallbackTitle) || {
+      ...parsePlayerTitle(fallbackTitle),
+      durationSec: 0,
+      picUrl: '',
+      sourceApp: '',
+    };
+    lastFallbackTrackMeta.estimatedPosSec = 0;
+    lastMediaTickAt = Date.now();
+    if (lastFallbackTrackMeta.picUrl) fetchCoverDataUrlAsync(lastFallbackTrackMeta.picUrl);
+  }
+  const meta = lastFallbackTrackMeta;
+  const now = Date.now();
+  if (meta.picUrl && !coverDataCache.has(meta.picUrl)) fetchCoverDataUrlAsync(meta.picUrl);
+  if (mediaState.playing && meta.durationSec > 0 && lastMediaTickAt > 0) {
+    const dt = (now - lastMediaTickAt) / 1000;
+    if (dt >= 0.4) {
+      meta.estimatedPosSec = Math.min(meta.durationSec, (meta.estimatedPosSec || 0) + dt);
+      lastMediaTickAt = now;
+    }
+  } else {
+    lastMediaTickAt = now;
+  }
+  const sourceApp = meta.sourceApp || '';
+  return {
+    playing: Boolean(mediaState.playing),
+    title: meta.title || fallbackTitle,
+    artist: meta.artist || '',
+    albumName: meta.albumName || '',
+    sourceApp,
+    sourceLabel: friendlyMediaSource(sourceApp),
+    positionSec: Math.round(meta.estimatedPosSec || 0),
+    durationSec: Number(meta.durationSec) || 0,
+    cover: (meta.picUrl && coverDataCache.get(meta.picUrl)) || '',
+  };
+}
+
 function refreshTopbarStatus(force = false) {
   const cpuMem = (() => {
     try {
@@ -658,7 +827,6 @@ function refreshTopbarStatus(force = false) {
     }
   })();
 
-  const fallbackTitle = !mediaState.title ? win32.getMusicPlayerTitle() : '';
   const netState = networkState();
   topbarStatus = {
     fg: lastFgApp,
@@ -672,16 +840,7 @@ function refreshTopbarStatus(force = false) {
     dockShortcut: barShortcuts[0].registered ? config.shortcut : null,
     trayVisible,
     showCenter: config.topbarCenterVisible !== false,
-    media: {
-      playing: Boolean(mediaState.playing),
-      title: mediaState.title || fallbackTitle || '',
-      artist: mediaState.artist || '',
-      sourceApp: mediaState.sourceApp || '',
-      sourceLabel: friendlyMediaSource(mediaState.sourceApp || ''),
-      positionSec: Number(mediaState.positionSec) || 0,
-      durationSec: Number(mediaState.durationSec) || 0,
-      cover: mediaState.cover || '',
-    },
+    media: buildCurrentMediaStatus(),
   };
   sendTopbarStatus();
   if (sysinfoVisible) pushSysinfoData();
@@ -691,11 +850,25 @@ function sendTopbarStatus() {
   if (topbarEnabled() && alive(topbarWin)) topbarWin.webContents.send('topbar-status', topbarStatus);
 }
 
+function scheduleMediaWatcherRestart() {
+  if (IS_SELFTEST || mediaStopping || !topbarEnabled() || mediaRetryTimer) return;
+  if (mediaRetryCount >= 5) return;
+  const delay = Math.min(30000, 3000 * Math.pow(2, mediaRetryCount));
+  mediaRetryCount += 1;
+  mediaRetryTimer = setTimeout(() => {
+    mediaRetryTimer = null;
+    if (!mediaStopping && topbarEnabled() && !mediaProc) startMediaWatcher();
+  }, delay);
+}
+
 // 启动轻量后台媒体监听进程（GSMTC + WASAPI 实时发声检测，父进程退出时自动终止）
 function startMediaWatcher() {
   if (IS_SELFTEST || !topbarEnabled() || mediaProc) return;
   const script = path.join(__dirname, 'lib', 'media-watcher.ps1');
   if (!fs.existsSync(script)) return;
+  mediaStopping = false;
+  clearTimeout(mediaRetryTimer);
+  mediaRetryTimer = null;
   try {
     mediaProc = spawn(
       'powershell.exe',
@@ -704,13 +877,22 @@ function startMediaWatcher() {
     );
     let buf = '';
     const watcher = mediaProc;
-    watcher.on('exit', () => { if (mediaProc === watcher) mediaProc = null; });
+    watcher.on('exit', () => {
+      if (mediaProc === watcher) {
+        mediaProc = null;
+        scheduleMediaWatcherRestart();
+      }
+    });
     watcher.on('error', (error) => {
-      if (mediaProc === watcher) mediaProc = null;
+      if (mediaProc === watcher) {
+        mediaProc = null;
+        scheduleMediaWatcherRestart();
+      }
       log('media watcher failed', error.message);
     });
     watcher.stdout.on('data', (chunk) => {
       if (mediaProc !== watcher) return;
+      mediaRetryCount = 0;
       buf += chunk.toString('utf8');
       const lines = buf.split(/\r?\n/);
       buf = lines.pop() || '';
@@ -729,17 +911,7 @@ function startMediaWatcher() {
           if (typeof parsed.positionSec === 'number') mediaState.positionSec = parsed.positionSec;
           if (typeof parsed.durationSec === 'number') mediaState.durationSec = parsed.durationSec;
           if (typeof parsed.cover === 'string') mediaState.cover = parsed.cover;
-          const fallbackTitle = !mediaState.title ? win32.getMusicPlayerTitle() : '';
-          topbarStatus.media = {
-            playing: mediaState.playing,
-            title: mediaState.title || fallbackTitle || '',
-            artist: mediaState.artist || '',
-            sourceApp: mediaState.sourceApp || '',
-            sourceLabel: friendlyMediaSource(mediaState.sourceApp || ''),
-            positionSec: Number(mediaState.positionSec) || 0,
-            durationSec: Number(mediaState.durationSec) || 0,
-            cover: mediaState.cover || '',
-          };
+          topbarStatus.media = buildCurrentMediaStatus();
           sendTopbarStatus();
           if (sysinfoVisible) pushSysinfoData();
         } catch {}
@@ -751,6 +923,10 @@ function startMediaWatcher() {
 }
 
 function stopMediaWatcher() {
+  mediaStopping = true;
+  clearTimeout(mediaRetryTimer);
+  mediaRetryTimer = null;
+  mediaRetryCount = 0;
   if (!mediaProc) return;
   try { mediaProc.kill(); } catch {}
   mediaProc = null;
@@ -1368,10 +1544,12 @@ function revealDock() {
 }
 
 function leaveFocus() {
+  const wasFocused = Boolean(barsSnapshot);
   barsSnapshot = null;
   focusPeekStart = 0;
   if (focusPeeking) hidePanel();
   focusPeeking = false;
+  if (wasFocused) setTimeout(checkDueReminders, 120);
 }
 
 function toggleDock() {
@@ -1444,7 +1622,10 @@ function registerBarShortcuts() {
 
 function pushAppearance() {
   const appearance = getAppearanceConfig(config);
-  if (alive(panelWin)) panelWin.webContents.send('appearance', appearance);
+  const targets = [panelWin, topbarWin, controlWin, sysinfoWin, searchWin];
+  for (const w of targets) {
+    if (alive(w)) w.webContents.send('appearance', appearance);
+  }
 }
 
 // 在 Explorer 显示任务栏前同步撤下两个窗口，避免收起动画、延迟显示或触底唤起造成重叠。
@@ -1832,7 +2013,22 @@ function captureWinPickerBackdrop(bounds) {
   }
 }
 
-const winThumbCache = new Map(); // id -> { url, ts }
+const WIN_THUMB_TTL_MS = 15000;
+const winThumbCache = new Map(); // id -> { url, ts, title }
+function getCachedWinThumb(w) {
+  if (!w || !w.id) return '';
+  const cached = winThumbCache.get(String(w.id));
+  if (!cached) return '';
+  if (Date.now() - cached.ts > WIN_THUMB_TTL_MS) {
+    winThumbCache.delete(String(w.id));
+    return '';
+  }
+  if (cached.title !== String(w.title || '')) {
+    winThumbCache.delete(String(w.id));
+    return '';
+  }
+  return cached.url;
+}
 function captureWinPickerThumbsAsync(windows, seq) {
   if (!Array.isArray(windows) || !windows.length || typeof win32.captureWindowBitmap !== 'function') return;
   let idx = 0;
@@ -1845,7 +2041,7 @@ function captureWinPickerThumbsAsync(windows, seq) {
         const bmp = win32.captureWindowBitmap(w.id, 240, 148);
         if (bmp && bmp.buffer && bmp.width && bmp.height) {
           const url = nativeImage.createFromBitmap(bmp.buffer, { width: bmp.width, height: bmp.height }).toDataURL();
-          winThumbCache.set(String(w.id), { url, ts: Date.now() });
+          winThumbCache.set(String(w.id), { url, ts: Date.now(), title: String(w.title || '') });
           if (winThumbCache.size > 48) {
             const firstKey = winThumbCache.keys().next().value;
             if (firstKey) winThumbCache.delete(firstKey);
@@ -1856,7 +2052,7 @@ function captureWinPickerThumbsAsync(windows, seq) {
         }
       } catch {}
     }
-    setTimeout(step, 8);
+    setTimeout(step, 12);
   };
   setTimeout(step, 16);
 }
@@ -1922,8 +2118,8 @@ function showWinPicker(req, { pinned = false, focus = false } = {}) {
     ...group,
     mode: pickerMode,
     windows: group.windows.map((w) => {
-      const cached = winThumbCache.get(String(w.id));
-      return cached ? { ...w, thumb: cached.url } : w;
+      const thumb = getCachedWinThumb(w);
+      return thumb ? { ...w, thumb } : w;
     }),
     originX: layout.originX,
     focusFirst: Boolean(focus && req.trigger === 'keyboard'),
@@ -2000,8 +2196,8 @@ function syncWinPickerLive() {
     ...group,
     mode: pickerMode,
     windows: group.windows.map((w) => {
-      const cached = winThumbCache.get(String(w.id));
-      return cached ? { ...w, thumb: cached.url } : w;
+      const thumb = getCachedWinThumb(w);
+      return thumb ? { ...w, thumb } : w;
     }),
     originX,
     focusFirst: false,
@@ -2119,6 +2315,7 @@ function updateTrayItems(items = trayItems) {
 
 async function showTrayPopup() {
   hideWinPicker({ immediate: true });
+  if (typeof hideControlPopup === 'function') hideControlPopup();
   if (!alive(trayWin)) return;
   if (trayVisible && trayWin.isVisible()) {
     updateTrayItems();
@@ -2190,6 +2387,8 @@ let sysinfoLastHiddenAt = 0;
 let sysinfoTab = 'perf';
 let sysinfoDetails = null;
 let sysinfoPollTimer = null;
+let sysinfoInFlight = false;
+let sysinfoAbortController = null;
 let sysinfoLight = false;
 
 function sysinfoBounds() {
@@ -2221,12 +2420,24 @@ function pushSysinfoData(switchTab = false) {
 }
 
 function pollSysinfoOnce() {
-  if (!sysinfoVisible) return;
-  fetchSystemDetailsAsync().then((snap) => {
-    if (!snap || !sysinfoVisible) return;
+  if (!sysinfoVisible || sysinfoInFlight) return;
+  sysinfoInFlight = true;
+  sysinfoAbortController = new AbortController();
+  const ac = sysinfoAbortController;
+  fetchSystemDetailsAsync({ signal: ac.signal }).then((snap) => {
+    if (sysinfoAbortController === ac) {
+      sysinfoInFlight = false;
+      sysinfoAbortController = null;
+    }
+    if (!snap || !sysinfoVisible || ac.signal.aborted) return;
     sysinfoDetails = snap;
     pushSysinfoData();
-  }).catch(() => {});
+  }).catch(() => {
+    if (sysinfoAbortController === ac) {
+      sysinfoInFlight = false;
+      sysinfoAbortController = null;
+    }
+  });
 }
 
 function ensureSysinfoWindow() {
@@ -2257,6 +2468,11 @@ function ensureSysinfoWindow() {
     sysinfoVisible = false;
     clearInterval(sysinfoPollTimer);
     sysinfoPollTimer = null;
+    if (sysinfoAbortController) {
+      try { sysinfoAbortController.abort(); } catch {}
+      sysinfoAbortController = null;
+    }
+    sysinfoInFlight = false;
   });
   return sysinfoWin;
 }
@@ -2266,6 +2482,7 @@ function showSysinfoPopup(tab = 'perf') {
   hideWinPicker({ immediate: true });
   if (typeof hideCalendarPopup === 'function') hideCalendarPopup();
   if (typeof hideSearchPopup === 'function') hideSearchPopup();
+  if (typeof hideControlPopup === 'function') hideControlPopup();
   sysinfoTab = tab === 'media' ? 'media' : 'perf';
   const win = ensureSysinfoWindow();
   const b = sysinfoBounds();
@@ -2298,6 +2515,11 @@ function showSysinfoPopup(tab = 'perf') {
 function hideSysinfoPopup() {
   clearInterval(sysinfoPollTimer);
   sysinfoPollTimer = null;
+  if (sysinfoAbortController) {
+    try { sysinfoAbortController.abort(); } catch {}
+    sysinfoAbortController = null;
+  }
+  sysinfoInFlight = false;
   if (!sysinfoVisible || !alive(sysinfoWin)) {
     sysinfoVisible = false;
     return;
@@ -2321,6 +2543,146 @@ function toggleSysinfoPopup(tab = 'perf') {
   }
 }
 
+// ---------- 顶栏液态玻璃控制中心（Wi-Fi / 蓝牙 / 亮度 / 音量 / 专注模式） ----------
+const CONTROL_PAD = 6;
+const controlCenter = createControlCenter();
+let controlWin = null;
+let controlVisible = false;
+let controlLastHiddenAt = 0;
+let controlLight = false;
+let controlStateCache = {
+  volume: 50,
+  hasVolume: true,
+  muted: false,
+  brightness: 80,
+  hasBrightness: true,
+  hasWifi: true,
+  wifiOn: true,
+  wifiSsid: '',
+  hasBluetooth: true,
+  bluetoothOn: false,
+};
+
+function getControlPayload() {
+  const appCfg = getAppearanceConfig(config);
+  return {
+    ...controlStateCache,
+    focusActive: Boolean(barsSnapshot),
+    nativeTaskbarHidden: win32.isNativeTaskbarHidden(),
+    batteryText: formatBatteryLabel(topbarStatus.battery || win32.getBatteryStatus()),
+    controlTiles: appCfg.controlTiles,
+  };
+}
+
+function pushControlData() {
+  if (alive(controlWin) && controlVisible) {
+    controlWin.webContents.send('control-data', getControlPayload());
+  }
+}
+
+function refreshControlStateAsync() {
+  controlCenter.getState().then((st) => {
+    if (!st) return;
+    controlStateCache = st;
+    pushControlData();
+  }).catch(() => {});
+}
+
+function controlBounds() {
+  const d = activeDisplay();
+  const cardW = 320;
+  const cardH = controlStateCache.hasBrightness === false ? 256 : 316;
+  // 锚定在灵动岛右侧区域下方（靠近音量/Wi-Fi 图标）
+  const targetX = Math.round(d.bounds.x + (d.bounds.width + 60) / 2);
+  const clampedX = Math.max(d.bounds.x + 16, Math.min(d.bounds.x + d.bounds.width - cardW - 16, targetX));
+  return {
+    x: clampedX - CONTROL_PAD,
+    y: d.bounds.y + 48 - CONTROL_PAD,
+    width: cardW + CONTROL_PAD * 2,
+    height: cardH + CONTROL_PAD * 2,
+  };
+}
+
+function ensureControlWindow() {
+  if (alive(controlWin)) return controlWin;
+  const b = controlBounds();
+  controlWin = new BrowserWindow({
+    ...b,
+    show: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    backgroundColor: '#00000000',
+    title: 'Glass Control Center',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+  });
+  controlWin.loadFile(path.join(__dirname, 'renderer', 'control.html'));
+  controlWin.on('blur', () => {
+    if (controlVisible) hideControlPopup();
+  });
+  controlWin.on('closed', () => {
+    controlWin = null;
+    controlVisible = false;
+  });
+  return controlWin;
+}
+
+function showControlPopup() {
+  hideTrayPopup();
+  hideWinPicker({ immediate: true });
+  hideSysinfoPopup();
+  if (typeof hideCalendarPopup === 'function') hideCalendarPopup();
+  if (typeof hideSearchPopup === 'function') hideSearchPopup();
+  const win = ensureControlWindow();
+  const b = controlBounds();
+  win.setBounds(b);
+  const snap = !nativeTheme.prefersReducedTransparency ? captureBackdropUnder(b, CONTROL_PAD) : null;
+  const sendAndShow = () => {
+    if (!alive(win)) return;
+    if (snap) {
+      controlLight = controlLight ? snap.lum >= 0.42 : snap.lum > 0.50;
+      win.webContents.send('control-backdrop-image', snap.url);
+      win.webContents.send('control-backdrop', controlLight);
+    } else {
+      win.webContents.send('control-backdrop-image', '');
+      win.webContents.send('control-backdrop', topbarLight);
+    }
+    controlVisible = true;
+    win.webContents.send('control-data', getControlPayload());
+    win.show();
+    win.setAlwaysOnTop(true, 'pop-up-menu');
+    win.focus();
+    win.webContents.send('control-visible', true);
+    refreshControlStateAsync();
+  };
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', sendAndShow);
+  else sendAndShow();
+}
+
+function hideControlPopup() {
+  if (!controlVisible || !alive(controlWin)) {
+    controlVisible = false;
+    return;
+  }
+  controlVisible = false;
+  controlLastHiddenAt = Date.now();
+  controlWin.webContents.send('control-visible', false);
+  setTimeout(() => {
+    if (!controlVisible && alive(controlWin)) controlWin.hide();
+  }, 150);
+}
+
+function toggleControlPopup() {
+  if (controlVisible) hideControlPopup();
+  else if (Date.now() - controlLastHiddenAt > 200) showControlPopup();
+}
+
 // ---------- 顶栏月历与日程浮窗（联动专注模式） ----------
 const CALENDAR_PAD = 18;
 const REMINDERS_FILE = path.join(DATA_DIR, 'reminders.json');
@@ -2329,13 +2691,20 @@ let calendarVisible = false;
 let calendarLastHiddenAt = 0;
 let calendarLight = false;
 let calendarReminders = null;
+let remindersSaveError = '';
 const notifiedReminderIds = new Set();
 
 function loadReminders() {
   if (calendarReminders) return calendarReminders;
   try {
-    if (fs.existsSync(REMINDERS_FILE)) {
-      calendarReminders = normalizeReminders(JSON.parse(fs.readFileSync(REMINDERS_FILE, 'utf8')));
+    const { data, recoveredFromBackup } = readJsonWithBackup(REMINDERS_FILE, { fsImpl: fs });
+    if (Array.isArray(data)) {
+      calendarReminders = normalizeReminders(data);
+      const todayKey = formatDateKey(new Date());
+      for (const r of calendarReminders) {
+        if (r.notifiedAt === todayKey) notifiedReminderIds.add(r.id);
+      }
+      if (recoveredFromBackup) saveReminders(calendarReminders);
       return calendarReminders;
     }
   } catch {}
@@ -2345,15 +2714,19 @@ function loadReminders() {
 function saveReminders(list) {
   calendarReminders = normalizeReminders(list);
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(REMINDERS_FILE, JSON.stringify(calendarReminders, null, 2));
-  } catch {}
+    atomicWriteJson(REMINDERS_FILE, calendarReminders, { backup: true, fsImpl: fs });
+    remindersSaveError = '';
+  } catch (err) {
+    remindersSaveError = `保存日程失败：${err && err.message ? err.message : '写入错误'}`;
+    console.warn(remindersSaveError);
+  }
   return calendarReminders;
 }
 function getCalendarPayload() {
   return {
     reminders: loadReminders(),
     focusActive: Boolean(barsSnapshot),
+    saveError: remindersSaveError,
   };
 }
 function calendarBounds() {
@@ -2393,6 +2766,7 @@ function ensureCalendarWindow() {
 function showCalendarPopup() {
   hideTrayPopup();
   hideSysinfoPopup();
+  if (typeof hideControlPopup === 'function') hideControlPopup();
   hideWinPicker({ immediate: true });
   if (typeof hideSearchPopup === 'function') hideSearchPopup();
   const win = ensureCalendarWindow();
@@ -2447,11 +2821,13 @@ let startMenuCacheAt = 0;
 
 function getStartMenuCached() {
   const now = Date.now();
-  if (!startMenuCache.length || now - startMenuCacheAt > 60000) {
+  if (!startMenuCacheAt || now - startMenuCacheAt > 60000) {
     try {
       startMenuCache = scanStartMenu();
-      startMenuCacheAt = now;
-    } catch {}
+    } catch {
+      startMenuCache = [];
+    }
+    startMenuCacheAt = now;
   }
   return startMenuCache;
 }
@@ -2495,6 +2871,7 @@ function ensureSearchWindow() {
 function showSearchPopup() {
   hideTrayPopup();
   hideSysinfoPopup();
+  if (typeof hideControlPopup === 'function') hideControlPopup();
   hideCalendarPopup();
   hideWinPicker({ immediate: true });
   const win = ensureSearchWindow();
@@ -2540,15 +2917,22 @@ function toggleSearchPopup() {
 }
 function checkDueReminders() {
   if (IS_SELFTEST || typeof Notification !== 'function') return;
-  const due = dueRemindersForNow(loadReminders(), new Date(), notifiedReminderIds, Boolean(barsSnapshot));
+  const now = new Date();
+  const list = loadReminders();
+  const due = dueRemindersForNow(list, now, notifiedReminderIds, Boolean(barsSnapshot));
+  if (!due.length) return;
+  const firedIds = new Set();
   for (const r of due) {
     notifiedReminderIds.add(r.id);
+    firedIds.add(r.id);
     try {
       if (Notification.isSupported && Notification.isSupported()) {
-        new Notification({ title: 'Glass Dock 日程提醒', body: `${r.time} · ${r.title}` }).show();
+        const prefix = r.time ? `${r.time} · ` : '全天 · ';
+        new Notification({ title: 'Glass Dock 日程提醒', body: `${prefix}${r.title}` }).show();
       }
     } catch {}
   }
+  saveReminders(markRemindersNotified(list, firedIds, formatDateKey(now)));
 }
 
 // 按权限安全启动/唤起应用：
@@ -2942,6 +3326,8 @@ function settingsState() {
     magnifierEnabled: appCfg.magnifierEnabled,
     glassStrength: appCfg.glassStrength,
     accentColor: appCfg.accentColor,
+    topbarDensity: appCfg.topbarDensity,
+    controlTiles: appCfg.controlTiles,
     hotZoneWidth: appCfg.hotZoneWidth,
     dwellMs: appCfg.dwellMs,
     latestTag: latestUpdateTag,
@@ -3004,15 +3390,30 @@ function openOnboarding(force = false) {
   });
   win.setMenu(null);
   win.once('ready-to-show', () => { if (alive(win)) win.show(); });
-  win.on('closed', () => { if (onboardingWin === win) onboardingWin = null; });
+  win.on('closed', () => {
+    if (onboardingWin === win) onboardingWin = null;
+    if (!config.onboardingDone) {
+      config.onboardingDone = true;
+      try { saveConfig(); } catch {}
+    }
+  });
   win.loadFile(path.join(__dirname, 'renderer', 'onboarding.html'));
 }
 
+let updateAbortController = null;
 async function startInAppUpdateDownload(tag = latestUpdateTag) {
   const targetTag = String(tag || latestUpdateTag || '').trim();
   if (!targetTag || updateDownloading) return;
+  if (process.env.PORTABLE_EXECUTABLE_FILE) {
+    shell.openExternal(`https://github.com/MA-CCQ/glass-dock/releases/tag/${targetTag}`);
+    settingsLastNotice = `便携版请从 GitHub 下载 ${targetTag} 便携程序并替换当前文件。`;
+    notifySettings();
+    return;
+  }
   updateDownloading = true;
-  updateProgress = { percent: 0, text: `正在连接并下载 ${targetTag}…` };
+  updateAbortController = new AbortController();
+  let lastNotifyAt = 0;
+  updateProgress = { percent: 0, text: `正在校验并下载 ${targetTag}…` };
   notifySettings();
   try {
     const destDir = path.join(app.getPath('temp'), 'glass-dock-updates');
@@ -3020,7 +3421,11 @@ async function startInAppUpdateDownload(tag = latestUpdateTag) {
       fetch: (...args) => net.fetch(...args),
       tag: targetTag,
       destDir,
+      signal: updateAbortController.signal,
       onProgress: ({ percent, received, total }) => {
+        const now = Date.now();
+        if (percent < 100 && now - lastNotifyAt < 200) return;
+        lastNotifyAt = now;
         const mb = (b) => (b / 1024 / 1024).toFixed(1);
         const text = total > 0
           ? `正在下载 ${targetTag}：${percent}% (${mb(received)} / ${mb(total)} MB)`
@@ -3030,26 +3435,39 @@ async function startInAppUpdateDownload(tag = latestUpdateTag) {
       },
     });
     updateDownloading = false;
-    updateProgress = { percent: 100, text: res.verified ? `${targetTag} 下载完成（SHA256 校验通过）` : `${targetTag} 下载完成` };
+    updateAbortController = null;
+    updateProgress = { percent: 100, text: `${targetTag} 下载完成（SHA256 校验通过）` };
     notifySettings();
     const ask = await dialog.showMessageBox({
       type: 'info',
       title: 'Glass Dock · 更新已就绪',
-      message: `Glass Dock ${targetTag} 安装包已下载完成`,
-      detail: `${res.verified ? '已通过官方 SHA256 完整性校验。' : ''}\n文件位置：${res.filePath}\n点击“立即安装”将启动安装向导。`,
+      message: `Glass Dock ${targetTag} 安装包已通过 SHA256 校验`,
+      detail: `文件位置：${res.filePath}\n点击“立即安装”将启动安装向导并自动退出当前 Glass Dock，避免文件被占用。`,
       buttons: ['立即安装', '打开所在文件夹', '稍后'],
       defaultId: 0,
       cancelId: 2,
     });
     if (ask.response === 0) {
-      await shell.openPath(res.filePath);
+      const openErr = await shell.openPath(res.filePath);
+      if (openErr) {
+        settingsLastNotice = `启动安装程序失败：${openErr}，请从文件夹手动运行。`;
+        notifySettings();
+        shell.showItemInFolder(res.filePath);
+      } else {
+        // 先优雅退出当前实例以释放文件占用并恢复原生任务栏
+        setTimeout(() => app.quit(), 400);
+      }
     } else if (ask.response === 1) {
       shell.showItemInFolder(res.filePath);
     }
   } catch (err) {
     updateDownloading = false;
+    updateAbortController = null;
     updateProgress = null;
-    settingsLastNotice = `应用内下载失败：${err.message || '网络异常'}，可点击“检查更新”前往 GitHub 下载。`;
+    const msg = err && err.message ? err.message : '网络异常';
+    settingsLastNotice = /SHA256/i.test(msg)
+      ? `安装包安全校验未通过（${msg}），已中止下载，请前往 GitHub 核对。`
+      : `应用内下载失败：${msg}，可点击“检查更新”前往 GitHub 下载。`;
     notifySettings();
   }
 }
@@ -3120,10 +3538,11 @@ function changeSetting(key, value) {
       config.magnifierEnabled = value;
       pushAppearance();
       break;
-    case 'glassStrength': case 'accentColor': {
+    case 'glassStrength': case 'accentColor': case 'topbarDensity': case 'controlTiles': {
       const next = getAppearanceConfig({ ...config, [key]: value });
       config[key] = next[key];
       pushAppearance();
+      pushControlData();
       break;
     }
     case 'setShortcut': {
@@ -3135,8 +3554,16 @@ function changeSetting(key, value) {
           : '快捷键格式无效（需包含 Ctrl/Alt/Shift + 主键）。';
         return;
       }
+      const prevKey = config[value.key];
       config[value.key] = check.accelerator;
       registerBarShortcuts();
+      const targetEntry = barShortcuts.find((e) => e.key === value.key);
+      if (targetEntry && !targetEntry.registered) {
+        config[value.key] = prevKey;
+        registerBarShortcuts();
+        settingsLastNotice = `快捷键 ${check.accelerator} 已被系统或其他程序占用，已保留原快捷键。`;
+        return;
+      }
       settingsLastNotice = `已更新快捷键为 ${check.accelerator}`;
       break;
     }
@@ -3155,7 +3582,10 @@ function changeSetting(key, value) {
           fs.writeFileSync(r.filePath, JSON.stringify(config, null, 2), 'utf8');
           settingsLastNotice = `配置已导出到 ${path.basename(r.filePath)}`;
           notifySettings();
-        }).catch(() => {});
+        }).catch((err) => {
+          settingsLastNotice = `导出配置失败：${err && err.message ? err.message : '无法写入目标文件'}`;
+          notifySettings();
+        });
       }
       return;
     case 'importConfig':
@@ -3173,11 +3603,31 @@ function changeSetting(key, value) {
             notifySettings();
             return;
           }
-          config = { ...config, ...sanitized, initialized: true };
+          const prevHideTaskbar = Boolean(config.hideNativeTaskbar);
+          const prevTopbarEnabled = topbarEnabled();
+          const { config: nextCfg } = sanitizeLoadedConfig({ ...config, ...sanitized, initialized: true }, DEFAULT_CONFIG);
+          config = nextCfg;
           saveConfig();
+          if (config.hideNativeTaskbar !== prevHideTaskbar) {
+            applyNativeTaskbarSetting(config.hideNativeTaskbar);
+          }
+          if (topbarEnabled() !== prevTopbarEnabled) {
+            if (topbarEnabled()) {
+              topbarSuppressed = false;
+              if (alive(topbarWin)) topbarWin.showInactive();
+              startMediaWatcher();
+            } else {
+              stopMediaWatcher();
+              if (alive(topbarWin)) topbarWin.hide();
+            }
+          }
+          applyTopbarLayerNow();
+          syncWorkArea();
           registerBarShortcuts();
           pushAppearance();
           relayoutHandle();
+          if (config.dockAlwaysVisible && !visible && !dockSuppressed) showPanel(false);
+          pinExeKeyCache.clear();
           refresh();
           settingsLastNotice = '配置导入成功并已生效。';
           notifySettings();
@@ -3257,8 +3707,13 @@ ipcMain.on('context', (_e, info) => {
               label: '固定到常用',
               click: () => {
                 const entry = resolveRunningPin(info);
-                if (!config.pins.some((p) => p.path.toLowerCase() === entry.path.toLowerCase())) {
-                  config.pins.push(entry);
+                if (!isPathAlreadyPinned(entry.path, config.pins)) {
+                  const existingIds = new Set(config.pins.map((p) => p && p.id).filter(Boolean));
+                  config.pins.push({
+                    ...entry,
+                    id: makePinId(entry, existingIds),
+                    sourcePath: entry.path,
+                  });
                   saveConfig();
                   pinExeKeyCache.clear();
                   refresh();
@@ -3270,8 +3725,8 @@ ipcMain.on('context', (_e, info) => {
         : []),
     ], info);
   } else if (info.type === 'pin') {
-    const i = info.index;
-    const p = config.pins[i];
+    const i = findPinIndex(config.pins, { id: info.id, path: info.path, index: info.index });
+    const p = i >= 0 ? config.pins[i] : null;
     if (!p) return;
     const movePin = (offset) => {
       const index = config.pins.indexOf(p);
@@ -3283,7 +3738,8 @@ ipcMain.on('context', (_e, info) => {
       pinExeKeyCache.clear();
       refresh();
     };
-    const runningInfo = windowsPayload.pinsRunning && windowsPayload.pinsRunning[i];
+    const visIdx = state.pins.findIndex((x) => (p.id && x.id === p.id) || x.path === p.path);
+    const runningInfo = windowsPayload.pinsRunning && (visIdx >= 0 ? windowsPayload.pinsRunning[visIdx] : windowsPayload.pinsRunning[info.index]);
     const runActions = runningInfo
       ? [
           ...buildWindowGroupMenuItems(runningInfo.windows, runningInfo.id),
@@ -3299,7 +3755,7 @@ ipcMain.on('context', (_e, info) => {
         { label: '向左移', enabled: i > 0, click: () => movePin(-1) },
         { label: '向右移', enabled: i < config.pins.length - 1, click: () => movePin(1) },
       ] }] : []),
-      { label: '取消固定', click: () => { unpinItem(i); pinExeKeyCache.clear(); refresh(); } },
+      { label: '取消固定', click: () => { unpinItem({ id: p.id, path: p.path, index: i }); pinExeKeyCache.clear(); refresh(); } },
     ], info);
   } else if (info.type === 'desk') {
     const item = scanDesktop().find((d) => d.path === info.path);
@@ -3369,9 +3825,7 @@ ipcMain.on('focus-window-group', (_e, ids) => {
 ipcMain.on('hide', () => { manualHidden = true; hidePanel(); });
 ipcMain.on('pin-reorder', (_e, req) => {
   if (!req) return;
-  const from = Number(req.fromIndex);
-  const to = Number(req.toIndex);
-  const next = reorderArray(config.pins, from, to);
+  const next = reorderPinsByRef(config.pins, req);
   if (next.length === config.pins.length && next.some((p, idx) => p !== config.pins[idx])) {
     config.pins = next;
     saveConfig();
@@ -3379,16 +3833,14 @@ ipcMain.on('pin-reorder', (_e, req) => {
     refresh();
   }
 });
-ipcMain.on('pin-unpin', (_e, index) => {
-  const idx = Number(index);
-  if (!Number.isInteger(idx) || idx < 0 || idx >= config.pins.length) return;
-  unpinItem(idx);
+ipcMain.on('pin-unpin', (_e, ref) => {
+  if (!unpinItem(ref)) return;
   pinExeKeyCache.clear();
   refresh();
 });
 ipcMain.on('pin-drop-files', (_e, req) => {
   if (!req || !Array.isArray(req.paths) || !req.paths.length) return;
-  let insertIdx = Number.isInteger(req.insertIndex) ? req.insertIndex : config.pins.length;
+  let insertIdx = resolveInsertIndexById(config.pins, req);
   let added = false;
   for (const p of req.paths) {
     if (pinPathAt(p, insertIdx)) {
@@ -3547,6 +3999,10 @@ ipcMain.on('topbar-action', (_e, name) => {
     toggleSearchPopup();
     return;
   }
+  if (name === 'toggleControlCenter') {
+    toggleControlPopup();
+    return;
+  }
   if (name === 'mediaPlayPause') {
     // 立即乐观切换图标状态，给用户 0 延迟反馈，随后与真实媒体状态同步
     mediaState.playing = !mediaState.playing;
@@ -3569,49 +4025,182 @@ ipcMain.on('topbar-action', (_e, name) => {
   }
 });
 
+// 统一校验 IPC 来源窗口，防止跨窗口误调用
+function isFromWin(event, win) {
+  if (!event || !event.sender) return true;
+  return alive(win) && event.sender === win.webContents;
+}
+
 // 自绘液态玻璃托盘浮窗 IPC
-ipcMain.handle('tray-get-items', () => trayItems);
-ipcMain.handle('sysinfo-get-data', () => getSysinfoPayload(true));
-ipcMain.handle('calendar-get-data', () => getCalendarPayload());
-ipcMain.handle('calendar-add-reminder', (_e, item) => {
+ipcMain.handle('tray-get-items', (e) => (isFromWin(e, trayWin) ? trayItems : []));
+ipcMain.handle('sysinfo-get-data', (e) => (isFromWin(e, sysinfoWin) ? getSysinfoPayload(true) : null));
+ipcMain.handle('calendar-get-data', (e) => (isFromWin(e, calendarWin) ? getCalendarPayload() : null));
+ipcMain.handle('calendar-add-reminder', (e, item) => {
+  if (!isFromWin(e, calendarWin)) return null;
   saveReminders(addReminder(loadReminders(), item || {}));
   return getCalendarPayload();
 });
-ipcMain.handle('calendar-toggle-reminder', (_e, id) => {
+ipcMain.handle('calendar-toggle-reminder', (e, id) => {
+  if (!isFromWin(e, calendarWin)) return null;
   saveReminders(toggleReminder(loadReminders(), id));
   return getCalendarPayload();
 });
-ipcMain.handle('calendar-delete-reminder', (_e, id) => {
+ipcMain.handle('calendar-delete-reminder', (e, id) => {
+  if (!isFromWin(e, calendarWin)) return null;
   saveReminders(deleteReminder(loadReminders(), id));
   return getCalendarPayload();
 });
-ipcMain.on('calendar-hide', hideCalendarPopup);
-ipcMain.handle('search-query', (_e, text) => {
+ipcMain.on('calendar-hide', (e) => { if (isFromWin(e, calendarWin)) hideCalendarPopup(); });
+ipcMain.handle('control-get-data', (e) => (isFromWin(e, controlWin) ? getControlPayload() : null));
+ipcMain.handle('control-list-wifi', async (e) => {
+  if (!isFromWin(e, controlWin)) return [];
+  return listWifiAsync(controlStateCache.wifiSsid || '');
+});
+ipcMain.handle('control-list-bluetooth', async (e) => {
+  if (!isFromWin(e, controlWin)) return [];
+  return listBluetoothAsync();
+});
+ipcMain.handle('control-connect-wifi', async (e, ssid) => {
+  if (!isFromWin(e, controlWin)) return { ok: false };
+  const ok = await connectWifiAsync(ssid);
+  if (ok) {
+    setTimeout(refreshControlStateAsync, 800);
+  }
+  return { ok };
+});
+ipcMain.handle('control-disconnect-wifi', async (e) => {
+  if (!isFromWin(e, controlWin)) return { ok: false };
+  const ok = await disconnectWifiAsync();
+  if (ok) {
+    controlStateCache.wifiSsid = '';
+    pushControlData();
+    setTimeout(refreshControlStateAsync, 600);
+  }
+  return { ok };
+});
+ipcMain.handle('control-disconnect-bt', async (e, name) => {
+  if (!isFromWin(e, controlWin)) return { ok: false, reason: 'unauthorized' };
+  const res = await disconnectBluetoothAsync(name);
+  if (res && res.ok) setTimeout(refreshControlStateAsync, 600);
+  return res || { ok: false, reason: 'error' };
+});
+ipcMain.on('control-hide', (e) => { if (isFromWin(e, controlWin)) hideControlPopup(); });
+ipcMain.on('control-action', (e, payload) => {
+  if (!isFromWin(e, controlWin) || !payload || typeof payload !== 'object') return;
+  const { name, value } = payload;
+  if (name === 'setVolume') {
+    controlStateCache.volume = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+    if (controlStateCache.volume > 0) controlStateCache.muted = false;
+    controlCenter.setVolume(controlStateCache.volume);
+    return;
+  }
+  if (name === 'setMute') {
+    controlStateCache.muted = Boolean(value);
+    controlCenter.setMute(controlStateCache.muted);
+    return;
+  }
+  if (name === 'setBrightness') {
+    if (value && typeof value === 'object') {
+      const b = Math.max(0, Math.min(100, Math.round(Number(value.brightness) || 0)));
+      const inst = String(value.instanceName || '');
+      if (Array.isArray(controlStateCache.monitors)) {
+        const hit = controlStateCache.monitors.find((m) => m.instanceName === inst);
+        if (hit) hit.brightness = b;
+      }
+      controlCenter.setBrightness(b, inst);
+    } else {
+      controlStateCache.brightness = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+      controlCenter.setBrightness(controlStateCache.brightness);
+    }
+    return;
+  }
+  if (name === 'setWifi') {
+    controlCenter.setWifi(Boolean(value)).then((res) => {
+      if (res && res.state) controlStateCache = res.state;
+      const payload = getControlPayload();
+      if (!res || !res.ok) payload.notice = '未能切换 Wi-Fi 状态，可点击右侧箭头打开网络设置';
+      if (alive(controlWin) && controlVisible) controlWin.webContents.send('control-data', payload);
+    }).catch(() => {
+      const payload = getControlPayload();
+      payload.notice = '切换 Wi-Fi 失败，请检查系统权限或无线网卡';
+      if (alive(controlWin) && controlVisible) controlWin.webContents.send('control-data', payload);
+    });
+    return;
+  }
+  if (name === 'setBluetooth') {
+    controlCenter.setBluetooth(Boolean(value)).then((res) => {
+      if (res && res.state) controlStateCache = res.state;
+      const payload = getControlPayload();
+      if (!res || !res.ok) payload.notice = '未能切换蓝牙状态，可点击右侧箭头打开蓝牙设置';
+      if (alive(controlWin) && controlVisible) controlWin.webContents.send('control-data', payload);
+    }).catch(() => {
+      const payload = getControlPayload();
+      payload.notice = '切换蓝牙失败，请检查系统权限或蓝牙适配器';
+      if (alive(controlWin) && controlVisible) controlWin.webContents.send('control-data', payload);
+    });
+    return;
+  }
+  if (name === 'toggleFocus') {
+    hideControlPopup();
+    toggleBothBars();
+    return;
+  }
+  if (name === 'toggleNativeTaskbar') {
+    applyNativeTaskbarSetting(!win32.isNativeTaskbarHidden());
+    pushControlData();
+    return;
+  }
+  if (name === 'openWifiSettings') { hideControlPopup(); shell.openExternal('ms-settings:network-wifi'); return; }
+  if (name === 'openBtSettings') { hideControlPopup(); shell.openExternal('ms-settings:bluetooth'); return; }
+  if (name === 'openSoundSettings') { hideControlPopup(); shell.openExternal('ms-settings:sound'); return; }
+  if (name === 'openWinSettings') { hideControlPopup(); shell.openExternal('ms-settings:'); return; }
+  if (name === 'openDockSettings') { hideControlPopup(); openSettings(); return; }
+  if (name === 'openNativeQuick') { hideControlPopup(); win32.actions.openQuickSettings(); return; }
+});
+ipcMain.handle('search-query', async (e, text) => {
+  if (!isFromWin(e, searchWin)) return [];
   const flatWins = [];
   for (const w of runningWindows || []) {
     flatWins.push({ id: w.id, title: w.title, name: w.name, appName: w.name, exeKey: w.exeKey, icon: w.icon || '' });
   }
-  return searchItems({
+  const hits = searchItems({
     query: text,
     windows: flatWins,
     pins: state.pins || [],
     desk: state.desk || [],
     startMenu: getStartMenuCached(),
+    clipboard: clipboardHistory.list('', 12),
     limit: 10,
   });
+  // 仅为命中的最多 10 条开始菜单/路径项按需补齐真实应用图标（走 iconFor 缓存）
+  return Promise.all(
+    hits.map(async (item) => {
+      if (item.type !== 'path' || item.icon || !item.path) return item;
+      try {
+        const icon = await iconFor({ name: item.title, path: item.path, kind: item.kind || 'app' });
+        return icon ? { ...item, icon } : item;
+      } catch {
+        return item;
+      }
+    })
+  );
 });
-ipcMain.on('search-hide', hideSearchPopup);
-ipcMain.handle('onboarding-get-state', () => ({
-  hideNativeTaskbar: win32.isNativeTaskbarHidden(),
-  autoStart: getAutostart(),
-  shortcuts: {
-    shortcut: config.shortcut || DEFAULT_SHORTCUTS.shortcut,
-    topbarShortcut: config.topbarShortcut || DEFAULT_SHORTCUTS.topbarShortcut,
-    bothBarsShortcut: config.bothBarsShortcut || DEFAULT_SHORTCUTS.bothBarsShortcut,
-    searchShortcut: config.searchShortcut || DEFAULT_SHORTCUTS.searchShortcut,
-  },
-}));
-ipcMain.handle('onboarding-apply', (_e, patch) => {
+ipcMain.on('search-hide', (e) => { if (isFromWin(e, searchWin)) hideSearchPopup(); });
+ipcMain.handle('onboarding-get-state', (e) => {
+  if (!isFromWin(e, onboardingWin)) return null;
+  return {
+    hideNativeTaskbar: win32.isNativeTaskbarHidden(),
+    autoStart: getAutostart(),
+    shortcuts: {
+      shortcut: config.shortcut || DEFAULT_SHORTCUTS.shortcut,
+      topbarShortcut: config.topbarShortcut || DEFAULT_SHORTCUTS.topbarShortcut,
+      bothBarsShortcut: config.bothBarsShortcut || DEFAULT_SHORTCUTS.bothBarsShortcut,
+      searchShortcut: config.searchShortcut || DEFAULT_SHORTCUTS.searchShortcut,
+    },
+  };
+});
+ipcMain.handle('onboarding-apply', (e, patch) => {
+  if (!isFromWin(e, onboardingWin)) return false;
   if (patch && typeof patch === 'object') {
     if (typeof patch.hideNativeTaskbar === 'boolean') applyNativeTaskbarSetting(patch.hideNativeTaskbar);
     if (typeof patch.autoStart === 'boolean') setAutostart(patch.autoStart);
@@ -3619,12 +4208,14 @@ ipcMain.handle('onboarding-apply', (_e, patch) => {
   }
   return true;
 });
-ipcMain.on('onboarding-finish', () => {
+ipcMain.on('onboarding-finish', (e) => {
+  if (!isFromWin(e, onboardingWin)) return;
   config.onboardingDone = true;
   saveConfig();
   if (alive(onboardingWin)) onboardingWin.close();
 });
-ipcMain.on('search-execute', (_e, item) => {
+ipcMain.on('search-execute', (e, item) => {
+  if (!isFromWin(e, searchWin)) return;
   hideSearchPopup();
   if (!item || typeof item !== 'object') return;
   if (item.type === 'window' && item.id) {
@@ -3636,15 +4227,33 @@ ipcMain.on('search-execute', (_e, item) => {
     openOrWakePath(item.path);
     return;
   }
+  if (item.type === 'copy' && typeof item.copyText === 'string') {
+    try { clipboard.writeText(item.copyText); lastClipboardText = item.copyText; } catch {}
+    return;
+  }
   if (item.type === 'action') {
+    if (String(item.actionId || '').startsWith('layout:')) {
+      const preset = String(item.actionId).slice(7);
+      const disp = activeDisplay ? activeDisplay() : screen.getPrimaryDisplay();
+      const bounds = computeWindowLayoutBounds(disp.workArea, preset, 8);
+      if (bounds) {
+        const ps = `$sig = '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();'; Add-Type -MemberDefinition $sig -Name GDWin -Namespace GD -ErrorAction SilentlyContinue; $h = [GD.GDWin]::GetForegroundWindow(); if ($h -ne [IntPtr]::Zero) { [GD.GDWin]::ShowWindow($h, 9) | Out-Null; [GD.GDWin]::SetWindowPos($h, [IntPtr]::Zero, ${bounds.x}, ${bounds.y}, ${bounds.width}, ${bounds.height}, 0x0040) | Out-Null }`;
+        setTimeout(() => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 4000 }, () => {}), 180);
+      }
+      return;
+    }
     switch (item.actionId) {
       case 'settings': openSettings(); break;
+      case 'control': if (typeof toggleControlPopup === 'function') toggleControlPopup(); break;
       case 'focus': if (barsSnapshot || settingsState().canFocus) toggleBothBars(); break;
       case 'calendar': showCalendarPopup(); break;
       case 'sysinfo': showSysinfoPopup('perf'); break;
       case 'tray': showTrayPopup(); break;
       case 'newFolder': newFolderOnDesktop(); break;
       case 'toggleTaskbar': applyNativeTaskbarSetting(!win32.isNativeTaskbarHidden()); break;
+      case 'lockScreen': execFile('rundll32.exe', ['user32.dll,LockWorkStation'], { windowsHide: true }, () => {}); break;
+      case 'taskManager': openTaskManager(); break;
+      case 'clearClipboard': clipboardHistory.clear(); lastClipboardText = ''; break;
       case 'update': updates.check(true); break;
       case 'onboarding': if (typeof openOnboarding === 'function') openOnboarding(true); break;
       default: break;
@@ -3662,6 +4271,30 @@ ipcMain.on('calendar-action', (_e, name) => {
   }
 });
 ipcMain.on('sysinfo-hide', hideSysinfoPopup);
+ipcMain.handle('sysinfo-kill-process', (e, payload) => {
+  if (!isFromWin(e, sysinfoWin) || !payload) return { ok: false, reason: 'invalid' };
+  const pid = Math.round(Number(payload.pid) || 0);
+  const name = String(payload.name || '');
+  if (pid <= 4 || pid === process.pid || isProtectedProcessName(name)) {
+    return { ok: false, reason: 'protected' };
+  }
+  return new Promise((resolve) => {
+    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 4000 }, (err) => {
+      resolve({ ok: !err, reason: err ? 'failed' : '' });
+    });
+  });
+});
+ipcMain.on('sysinfo-seek-media', (e, positionSec) => {
+  if (!isFromWin(e, sysinfoWin)) return;
+  const pos = Math.max(0, Math.round(Number(positionSec) || 0));
+  if (mediaEstimate && topbarStatus.media) {
+    mediaEstimate.basePos = pos;
+    mediaEstimate.baseTs = Date.now();
+    topbarStatus.media.positionSec = pos;
+    sendTopbarStatus();
+    pushSysinfoData();
+  }
+});
 ipcMain.on('sysinfo-action', (_e, name) => {
   if (name === 'tab:perf' || name === 'tab:media') {
     sysinfoTab = name === 'tab:media' ? 'media' : 'perf';
@@ -3874,6 +4507,7 @@ app.whenReady().then(async () => {
   // 启动后立即预热后台托盘缓存，之后每 15 秒静默更新，确保点 ⌃ 零延迟秒开
   if (!IS_SELFTEST) {
     updates.start();
+    setTimeout(checkDueReminders, 5000);
     setInterval(checkDueReminders, 30000);
     if (freshInstall) setTimeout(() => openOnboarding(false), 900);
     setTimeout(() => scanTrayAppsAsync(), 400);
@@ -4048,6 +4682,7 @@ function selfTest() {
 
 function restoreNativeTaskbarOnExit() {
   stopMediaWatcher();
+  if (controlCenter && typeof controlCenter.stop === 'function') controlCenter.stop();
   if (IS_SELFTEST) return;
   win32.removeTopAppBar();
   if (win32.isNativeTaskbarHidden()) {

@@ -1,0 +1,39 @@
+/* Glass Dock 统一 Design Tokens（accentColor / glassStrength 贯通全部窗口） */
+:root {
+  --gd-accent: #60a5fa;
+  --gd-accent-rgb: 96, 165, 250;
+  --gd-accent-light: #2563eb;
+  --gd-accent-light-rgb: 37, 99, 235;
+  --gd-glass-blur: 26px;
+  --gd-glass-alpha-dark: 0.72;
+  --gd-glass-alpha-light: 0.78;
+  --gd-rim-alpha: 0.58;
+  --gd-active-accent: var(--gd-accent);
+  --gd-active-accent-rgb: var(--gd-accent-rgb);
+}
+
+body.on-light {
+  --gd-active-accent: var(--gd-accent-light);
+  --gd-active-accent-rgb: var(--gd-accent-light-rgb);
+}
+
+body[data-glass="subtle"] {
+  --gd-glass-blur: 18px;
+  --gd-glass-alpha-dark: 0.56;
+  --gd-glass-alpha-light: 0.62;
+  --gd-rim-alpha: 0.42;
+}
+
+body[data-glass="standard"] {
+  --gd-glass-blur: 26px;
+  --gd-glass-alpha-dark: 0.72;
+  --gd-glass-alpha-light: 0.78;
+  --gd-rim-alpha: 0.58;
+}
+
+body[data-glass="vivid"] {
+  --gd-glass-blur: 34px;
+  --gd-glass-alpha-dark: 0.84;
+  --gd-glass-alpha-light: 0.88;
+  --gd-rim-alpha: 0.78;
+}

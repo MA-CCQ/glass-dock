@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="sysinfo.css" />
 </head>
 <body>
@@ -21,6 +22,7 @@
           <button id="tabMedia" class="tab" type="button" role="tab" aria-selected="false" data-tab="media">正在播放</button>
         </div>
         <button id="btnTaskMgr" class="hdr-btn" type="button" title="打开 Windows 任务管理器">任务管理器</button>
+        <button id="mFocusApp" class="hdr-btn hidden" type="button" title="切换到当前播放器窗口">打开播放器</button>
       </header>
 
       <section id="panePerf" class="pane" role="tabpanel">
@@ -28,12 +30,14 @@
           <div class="metric">
             <span class="m-label">CPU</span>
             <strong id="mCpu" class="m-val">--%</strong>
+            <svg id="sparkCpu" class="sparkline" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><polyline id="sparkCpuLine" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" points="0,24 100,24" /></svg>
             <div class="bar"><span id="bCpu"></span></div>
           </div>
           <div class="metric">
             <span class="m-label">内存</span>
             <strong id="mMem" class="m-val">--%</strong>
             <span id="mMemSub" class="m-sub">-- / -- GB</span>
+            <svg id="sparkMem" class="sparkline" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><polyline id="sparkMemLine" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" points="0,24 100,24" /></svg>
             <div class="bar"><span id="bMem"></span></div>
           </div>
           <div class="metric net-metric">
@@ -53,42 +57,57 @@
         <div id="procList" class="proc-list"></div>
       </section>
 
-      <section id="paneMedia" class="pane hidden" role="tabpanel">
+      <section id="paneMedia" class="pane media-pane hidden" role="tabpanel">
+        <img id="mediaAmbient" class="media-ambient hidden" alt="" aria-hidden="true" />
         <div class="media-hero">
           <div class="cover-wrap">
             <img id="mediaCover" class="cover-img hidden" alt="" />
             <div id="coverFallback" class="cover-fallback" aria-hidden="true">♫</div>
           </div>
           <div class="media-meta">
-            <span id="mediaSource" class="source-pill hidden"></span>
+            <div class="media-badges">
+              <span id="mediaSource" class="source-pill hidden"></span>
+              <span id="mediaStatePill" class="state-pill hidden"><span class="state-dot"></span><span id="mediaStateText">正在播放</span></span>
+            </div>
             <div id="mediaSong" class="song-title">暂无正在播放的媒体</div>
             <div id="mediaArtist" class="song-artist">在音乐或视频软件中开始播放后将同步显示</div>
+            <div id="mediaAlbum" class="song-album hidden"></div>
           </div>
         </div>
 
-        <div class="timeline">
-          <div class="tl-bar"><span id="tlFill"></span></div>
-          <div class="tl-times">
-            <span id="tlPos">0:00</span>
-            <span id="tlDur">0:00</span>
-          </div>
+        <div id="lyricBox" class="lyric-box hidden" aria-live="polite">
+          <div id="lyricCur" class="lyric-cur"></div>
+          <div id="lyricNext" class="lyric-next"></div>
         </div>
 
-        <div class="media-controls">
-          <button id="mPrev" class="ctrl-btn" type="button" aria-label="上一首">
-            <svg viewBox="0 0 18 18" fill="currentColor"><path d="M4 4.5h1.6v9H4v-9zm2.6 4.5 7-4.4v8.8l-7-4.4z"/></svg>
-          </button>
-          <button id="mPlay" class="ctrl-btn primary" type="button" aria-label="播放或暂停">
-            <svg id="mPlaySvg" viewBox="0 0 18 18" fill="currentColor"><path d="M5 4.2l8.5 4.8L5 13.8V4.2z"/></svg>
-          </button>
-          <button id="mNext" class="ctrl-btn" type="button" aria-label="下一首">
-            <svg viewBox="0 0 18 18" fill="currentColor"><path d="M12.4 4.5H14v9h-1.6v-9zM4.4 4.6l7 4.4-7 4.4V4.6z"/></svg>
-          </button>
-          <button id="mFocusApp" class="hdr-btn hidden" type="button">跳转播放器</button>
+        <div class="media-footer">
+          <div class="timeline">
+            <div class="tl-bar">
+              <span id="tlFill"></span>
+              <input id="tlSeek" class="tl-seek" type="range" min="0" max="100" step="1" value="0" aria-label="拖动播放进度" />
+            </div>
+            <div class="tl-times">
+              <span id="tlPos">0:00</span>
+              <span id="tlDur">0:00</span>
+            </div>
+          </div>
+
+          <div class="media-controls">
+            <button id="mPrev" class="ctrl-btn" type="button" aria-label="上一首">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2.2v14H6V5zm3.4 7L19 5.8v12.4L9.4 12z"/></svg>
+            </button>
+            <button id="mPlay" class="ctrl-btn primary" type="button" aria-label="播放或暂停">
+              <svg id="mPlaySvg" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.2l11.5 6.8L7 18.8V5.2z"/></svg>
+            </button>
+            <button id="mNext" class="ctrl-btn" type="button" aria-label="下一首">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.8 5H18v14h-2.2V5zM5 5.8L14.6 12 5 18.2V5.8z"/></svg>
+            </button>
+          </div>
         </div>
       </section>
     </div>
   </div>
+  <script src="theme-apply.js"></script>
   <script src="sysinfo.js"></script>
 </body>
 </html>

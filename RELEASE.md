@@ -4,8 +4,8 @@
 
 `v1.0.0` 是从本机解包目录恢复的运行文件快照，缺少原始构建环境。`v1.1.0` 保存了加入更新功能前的源码。自 `v1.2.0` 起使用下列发布流程。
 
-1. 更新 `CHANGELOG.md`，用 `npm version minor --no-git-tag-version` 或相应版本级别同步两个清单。提交代码后创建带注释的 `vX.Y.Z` 标签。
-2. 在已登录 GitHub CLI 的 Windows 机器上执行 `npm run release`。它校验标签及远端，运行测试并重新构建，将源码和标签推送至私有源码仓库，再把安装版、便携版、ZIP 和校验清单上传至公开下载仓库。公开仓库需预先提交用户说明。
-3. 在未登录的浏览器中验证最新发布页和两个下载入口。旧版用户首次需手动安装带更新检查的版本。
+1. 更新 `CHANGELOG.md` 与 `README.md`，用 `npm version minor --no-git-tag-version`（或对应版本级别）同步 `package.json` 和 `package-lock.json`。提交代码后创建带注释的 `vX.Y.Z` 标签。
+2. 在已登录 GitHub CLI 的 Windows 机器上执行 `npm run release`（或 `powershell -NoProfile -ExecutionPolicy Bypass -File .\publish.ps1 -GitHubCLI <gh.exe路径>`）。脚本会校验 `MA-CCQ/glass-dock` 为公开仓库（`PUBLIC`）、运行 `npm test` 并重新构建，将源码和标签推送到 `origin`（`main` + `vX.Y.Z`），再把安装版、便携版、`Share.zip` 和 `SHA256SUMS.txt` 上传至 GitHub Releases。
+3. 在未登录的浏览器中验证最新发布页和下载链接。
 
-公开仓库只存放下载说明和版本附件。Electron 应用中的运行代码可以从安装文件中读取，切勿在应用内放置密钥或用户数据。
+Electron 应用中的运行代码可以从安装文件中读取，切勿在仓库或应用内放置密钥或用户数据。

@@ -97,6 +97,48 @@ function render(data) {
     );
   }
 
+  // 控制中心磁贴显隐与排序编辑器
+  const tileEditor = byId('controlTilesEditor');
+  if (tileEditor && Array.isArray(data.controlTiles)) {
+    const labels = { wifi: 'Wi-Fi 开关与列表', bt: '蓝牙开关与设备', focus: '专注模式', taskbar: '原生任务栏切换' };
+    tileEditor.replaceChildren(
+      ...data.controlTiles.map((tile, idx) => {
+        const row = element('div', '', 'row');
+        const label = element('span', labels[tile.id] || tile.id);
+        const btns = element('div', '', 'row-btns');
+        const up = element('button', '↑');
+        up.type = 'button';
+        up.disabled = idx === 0;
+        up.title = '上移';
+        up.onclick = () => {
+          const next = data.controlTiles.map((t) => ({ ...t }));
+          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+          change('controlTiles', next);
+        };
+        const down = element('button', '↓');
+        down.type = 'button';
+        down.disabled = idx === data.controlTiles.length - 1;
+        down.title = '下移';
+        down.onclick = () => {
+          const next = data.controlTiles.map((t) => ({ ...t }));
+          [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+          change('controlTiles', next);
+        };
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = tile.visible !== false;
+        chk.title = '显示此磁贴';
+        chk.onchange = () => {
+          const next = data.controlTiles.map((t, i) => (i === idx ? { ...t, visible: chk.checked } : { ...t }));
+          change('controlTiles', next);
+        };
+        btns.append(up, down, chk);
+        row.append(label, btns);
+        return row;
+      })
+    );
+  }
+
   byId('version').textContent = 'v' + data.version;
   byId('currentVersion').textContent = data.latestTag
     ? `当前版本 v${data.version}（发现新版 ${data.latestTag}）`
