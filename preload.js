@@ -89,6 +89,7 @@ contextBridge.exposeInMainWorld('calendarPopup', {
   onVisible: (cb) => ipcRenderer.on('calendar-visible', (_e, v) => cb(v)),
   onBackdrop: (cb) => ipcRenderer.on('calendar-backdrop', (_e, light) => cb(light)),
   onBackdropImage: (cb) => ipcRenderer.on('calendar-backdrop-image', (_e, url) => cb(url)),
+  onAppearance: (cb) => ipcRenderer.on('appearance', (_e, a) => cb(a)),
 });
 
 contextBridge.exposeInMainWorld('searchBox', {

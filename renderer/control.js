@@ -266,6 +266,20 @@ function render(data) {
   if (Array.isArray(current.controlTiles)) {
     applyControlTileConfig(current.controlTiles);
   }
+  const mode = current.themeMode || 'auto';
+  const iAuto = document.getElementById('themeIconAuto');
+  const iLight = document.getElementById('themeIconLight');
+  const iDark = document.getElementById('themeIconDark');
+  const tBtn = document.getElementById('btnThemeMode');
+  if (iAuto && iLight && iDark) {
+    iAuto.classList.toggle('hidden', mode !== 'auto');
+    iLight.classList.toggle('hidden', mode !== 'light');
+    iDark.classList.toggle('hidden', mode !== 'dark');
+  }
+  if (tBtn) {
+    const labelMap = { auto: '外观：自动跟随背景（点击切换）', light: '外观：白天浅色模式（点击切换）', dark: '外观：夜间深色模式（点击切换）' };
+    tBtn.title = labelMap[mode] || labelMap.auto;
+  }
   renderExtraMonitors(current.monitors);
   syncSubToggle();
 }
@@ -556,6 +570,16 @@ brightnessRange.addEventListener('change', () => {
   sendAction('setBrightness', Number(brightnessRange.value));
 });
 
+document.getElementById('btnThemeMode')?.addEventListener('click', () => {
+  const order = ['auto', 'light', 'dark'];
+  const cur = order.includes(current.themeMode) ? current.themeMode : 'auto';
+  const next = order[(order.indexOf(cur) + 1) % order.length];
+  current.themeMode = next;
+  const textMap = { auto: '已切换为：自动跟随背景', light: '已切换为：白天浅色模式', dark: '已切换为：夜间深色模式' };
+  showToast(textMap[next]);
+  render(current);
+  sendAction('setThemeMode', next);
+});
 document.getElementById('btnSoundSettings').addEventListener('click', () => sendAction('openSoundSettings'));
 document.getElementById('btnWinSettings').addEventListener('click', () => sendAction('openWinSettings'));
 document.getElementById('btnDockSettings').addEventListener('click', () => sendAction('openDockSettings'));

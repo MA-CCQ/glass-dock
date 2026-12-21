@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
-  <title>Glass Dock 设置</title>
+  <title>DewDock 设置</title>
   <link rel="stylesheet" href="settings.css">
 </head>
 <body>
   <aside>
-    <div class="brand"><span class="logo" aria-hidden="true"></span>Glass Dock</div>
+    <div class="brand"><span class="logo" aria-hidden="true"></span>DewDock</div>
     <nav aria-label="设置分类">
       <button data-page="bars" aria-current="page"><i>▤</i>顶部栏与底栏</button>
       <button data-page="appearance"><i>✦</i>外观与交互</button>
@@ -67,6 +67,13 @@
             <option value="vivid">浓郁折射</option>
           </select>
         </label>
+        <label>外观模式
+          <select id="themeMode">
+            <option value="auto">自动跟随背景</option>
+            <option value="light">白天浅色模式</option>
+            <option value="dark">夜间深色模式</option>
+          </select>
+        </label>
         <div class="row">
           <span>强调色<small>应用于聚焦外环、活动指示条与高亮按钮。</small></span>
           <div id="accentSwatches" class="swatches" role="radiogroup" aria-label="选择强调色"></div>
@@ -79,6 +86,29 @@
       </div>
       <h2>控制中心磁贴</h2>
       <div class="group" id="controlTilesEditor"></div>
+      <div class="section-head">
+        <h2>系统样式（Windhawk 助手）</h2>
+        <span id="windhawkSummary" class="badge">检测中…</span>
+      </div>
+      <div class="group" id="windhawkCard">
+        <div class="row">
+          <span>Windhawk<small id="windhawkInstallDetail">正在检测安装状态…</small></span>
+          <span id="windhawkInstallBadge" class="badge">检测中</span>
+        </div>
+        <div class="row">
+          <span>推荐社区 mod<small>开始菜单：Windows 11 Start Menu Styler（TranslucentStartMenu）<br>资源管理器：Windows 11 File Explorer Styler + Translucent Windows</small></span>
+        </div>
+        <div class="row">
+          <span>当前玻璃配色片段<small id="windhawkSnippetPreview" style="font-family:Consolas,monospace;user-select:text;"></small></span>
+        </div>
+        <div class="row"><small id="windhawkNotice" role="status"></small></div>
+        <div class="row actions">
+          <button type="button" id="windhawkCopySnippet" class="primary">复制配色代码</button>
+          <button type="button" id="windhawkRefresh">刷新检测</button>
+          <button type="button" id="windhawkInstall">安装 Windhawk</button>
+        </div>
+      </div>
+      <p>建议直接安装上述社区 mod 以获得整块通透玻璃效果。将上方配色代码粘贴到 Start Menu Styler → Textual mode 的 WindhawkBlur 标签中，即可对齐 DewDock 任务栏质感。</p>
     </section>
 
     <section id="focus" hidden>
@@ -98,7 +128,7 @@
     <section id="tray" hidden>
       <h1>托盘与桌面</h1>
       <div class="group">
-        <label><span>优先打开应用原菜单<small>无法定位图标时，使用 Glass Dock 简版菜单。</small></span><input type="checkbox" id="preferNativeTray"></label>
+        <label><span>优先打开应用原菜单<small>无法定位图标时，使用 DewDock 简版菜单。</small></span><input type="checkbox" id="preferNativeTray"></label>
         <label>隐藏 Windows 原生任务栏<input type="checkbox" id="hideNativeTaskbar"></label>
       </div>
       <p>按住 Shift 右键可直接打开简版菜单。需要原版图标时，点击后台托盘右上角的“系统托盘”。</p>

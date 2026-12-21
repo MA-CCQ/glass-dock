@@ -67,6 +67,8 @@ function fixture(saved = {}) {
     './lib/search-engine': require('../lib/search-engine'),
     './lib/settings-schema': require('../lib/settings-schema'),
     './lib/pin-store': require('../lib/pin-store'),
+    './lib/windhawk-integration': require('../lib/windhawk-integration'),
+    './lib/windhawk-bridge': require('../lib/windhawk-bridge'),
     fs: { readFileSync: () => JSON.stringify(state.saved), mkdirSync() {}, existsSync: () => true,
       readdirSync: () => [{ name: 'Example.txt' }], statSync: () => ({ isDirectory: () => false }),
       writeFileSync: (_, data) => { state.saved = JSON.parse(data); } },
@@ -205,7 +207,7 @@ test('four actions on both bars, settings restrict inputs and preserve preferenc
   const s = fixture();
   for (const fromTop of [false, true]) {
     s.open(fromTop);
-    assert.deepEqual(menuLabels(s.menu), ['打开后台托盘', '专注模式', '设置…', '退出 Glass Dock']);
+    assert.deepEqual(menuLabels(s.menu), ['打开后台托盘', '专注模式', '设置…', '退出 DewDock']);
     s.close();
   }
   s.change('topbarLayer', 'desktop');

@@ -233,6 +233,8 @@ test('main.js loadConfig migrates legacy explorer.exe Recycle Bin pin cleanly on
     './lib/search-engine': require('../lib/search-engine'),
     './lib/settings-schema': require('../lib/settings-schema'),
     './lib/pin-store': require('../lib/pin-store'),
+    './lib/windhawk-integration': require('../lib/windhawk-integration'),
+    './lib/windhawk-bridge': require('../lib/windhawk-bridge'),
   };
   const ctx = vm.createContext({
     require: (id) => modules[id],

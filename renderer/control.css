@@ -88,6 +88,7 @@ body { padding: 6px; }
 }
 .card.in { opacity: 1; transform: translateY(0) scale(1); }
 .card.has-backdrop { background: transparent; }
+body[data-glass] .card:not(.has-backdrop) { background: var(--gd-glass-scrim); }
 .backdrop-layer, .glass-tint, .rim {
   position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
 }
@@ -103,7 +104,7 @@ body { padding: 6px; }
 .glass-tint {
   background:
     radial-gradient(95% 42% at 50% -6%, var(--sheen-top), transparent 68%),
-    linear-gradient(175deg, var(--glass-tint-a) 0%, var(--glass-tint-b) 100%);
+    linear-gradient(175deg, transparent 0%, var(--gd-glass-scrim) 100%);
 }
 .rim {
   padding: 1.25px;
@@ -449,8 +450,8 @@ body { padding: 6px; }
 .sub-more-btn:hover { background: var(--module-hover-top); color: var(--fg); }
 
 @media (prefers-reduced-transparency: reduce) {
-  .card { background: #1c1c1e; }
-  body.on-light .card { background: #f2f2f7; }
+  .card, body[data-glass] .card:not(.has-backdrop) { background: #1c1c1e; }
+  body.on-light .card, body[data-glass].on-light .card:not(.has-backdrop) { background: #f2f2f7; }
   .backdrop-img { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -460,18 +461,6 @@ body { padding: 6px; }
 /* === v1.6.0 统一 Design Tokens、状态提示与多屏亮度 === */
 .backdrop-img {
   filter: blur(var(--gd-glass-blur, 28px)) saturate(1.45);
-}
-body[data-glass="subtle"] .card:not(.has-backdrop) {
-  background: rgba(28, 30, 38, 0.56);
-}
-body[data-glass="subtle"].on-light .card:not(.has-backdrop) {
-  background: rgba(214, 222, 236, 0.66);
-}
-body[data-glass="vivid"] .card:not(.has-backdrop) {
-  background: rgba(22, 24, 32, 0.86);
-}
-body[data-glass="vivid"].on-light .card:not(.has-backdrop) {
-  background: rgba(206, 216, 232, 0.90);
 }
 .conn-item.active .orb-ico,
 .small-mod.active .orb-ico,
@@ -517,3 +506,19 @@ body.on-light .mac-fill {
 .hairline.hidden {
   display: none !important;
 }
+
+/* 三档液态玻璃强度：同时作用于有真实背景图(.has-backdrop)与无背景图 */
+body[data-glass="subtle"] .backdrop-img { filter: blur(10px) saturate(1.18); opacity: 0.58; }
+body[data-glass="subtle"] .glass-tint { opacity: 0.34; }
+body[data-glass="subtle"] .rim { opacity: 0.42; }
+body[data-glass="subtle"] .card:not(.has-backdrop) { background: rgba(28, 30, 38, 0.36); }
+body[data-glass="subtle"].on-light .card:not(.has-backdrop) { background: rgba(214, 222, 236, 0.42); }
+
+body[data-glass="standard"] .backdrop-img { filter: blur(24px) saturate(1.55); opacity: 0.94; }
+body[data-glass="standard"] .glass-tint { opacity: 0.82; }
+body[data-glass="standard"] .rim { opacity: 0.82; }
+
+body[data-glass="vivid"] .backdrop-img { filter: blur(38px) saturate(2.25) contrast(1.08); opacity: 1; }
+body[data-glass="vivid"] .glass-tint { background: linear-gradient(175deg, rgba(255, 255, 255, 0.22) 0%, rgba(10, 12, 20, 0.66) 100%); opacity: 1; }
+body[data-glass="vivid"].on-light .glass-tint { background: linear-gradient(175deg, rgba(245, 249, 255, 0.88) 0%, rgba(188, 200, 220, 0.86) 100%); opacity: 1; }
+body[data-glass="vivid"] .rim { opacity: 1; filter: brightness(1.3); }

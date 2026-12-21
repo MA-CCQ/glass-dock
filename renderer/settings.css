@@ -62,5 +62,12 @@ button, kbd { flex-shrink: 0; }
 .prog-bar { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
 .prog-bar span { display: block; height: 100%; width: 0%; background: var(--accent); border-radius: inherit; transition: width 0.15s ease; }
 #notice, .error { color: light-dark(#a44415, #ffb590); }
+.badge { font-size: 12px; line-height: 1.2; padding: 3px 9px; border-radius: 99px; background: var(--active); color: var(--accent); white-space: nowrap; }
+.badge.ok { background: light-dark(#0a7d4418, #6ee7a824); color: light-dark(#0a7d44, #6ee7a8); }
+.badge.warn { background: light-dark(#b4530918, #fbbf2424); color: light-dark(#a44415, #fbbf24); }
+.badge.error { background: light-dark(#b4231818, #fb718524); color: light-dark(#b42318, #fb7185); }
+#windhawkCard .badge { flex-shrink: 0; }
+#windhawkNotice { color: var(--muted); display: block; }
+#windhawkNotice.error { color: light-dark(#a44415, #ffb590); }
 @media (prefers-reduced-motion: no-preference) { body.ready input[type="checkbox"]::before { transition: transform .13s ease-out; } }
 @media(max-width: 630px) { main { padding: 18px 14px; } body { grid-template-columns: 166px 1fr; } }

@@ -47,6 +47,129 @@ function keyEventToAccelerator(ev) {
   return [...mods, mainKey].join('+');
 }
 
+const WINDHAWK_LABELS = {
+  active: '已生效',
+  pending: '等待应用',
+  inactive: '未激活',
+  unresponsive: 'mod 未响应',
+  missing: '未检测到心跳',
+  detecting: '检测中',
+  disabled: '已关闭',
+  'no-theme': '未找到主题',
+  'unsupported-build': '版本不支持',
+  'version-unsupported': 'mod 版本过低',
+  error: '错误',
+};
+
+const WINDHAWK_STATUS_CLASS = {
+  active: 'ok',
+  pending: 'warn',
+  inactive: '',
+  unresponsive: 'warn',
+  missing: 'warn',
+  detecting: '',
+  disabled: '',
+  'no-theme': 'warn',
+  'unsupported-build': 'warn',
+  'version-unsupported': 'warn',
+  error: 'error',
+};
+
+function formatWindhawkTime(value) {
+  const ms = Date.parse(String(value || ''));
+  if (!Number.isFinite(ms)) return '';
+  try {
+    return new Date(ms).toLocaleTimeString('zh-CN', { hour12: false });
+  } catch {
+    return '';
+  }
+}
+
+function windhawkTargetView(target, wh, masterEnabled) {
+  const t = target || {};
+  if (!masterEnabled) return { label: '已关闭', detail: '系统样式总开关未开启。', cls: '' };
+  if (t.enabled === false) return { label: '已关闭', detail: '此目标已在设置中关闭。', cls: '' };
+  const status = t.status || 'detecting';
+  const label = WINDHAWK_LABELS[status] || status;
+  let detail = '';
+  if (status === 'active') {
+    detail = `修订 ${t.appliedRevision ?? '—'} 已生效${t.modVersion ? ` · mod ${t.modVersion}` : ''}`;
+  } else if (status === 'pending') {
+    detail = `已应用修订 ${t.appliedRevision ?? '—'}，等待主题修订 ${wh.themeRevision ?? '—'}。`;
+  } else if (status === 'inactive') {
+    detail = t.processSuspended
+      ? '目标进程已挂起；打开目标后会自动加载。'
+      : '目标进程未运行；打开目标后会自动加载。';
+  } else if (status === 'missing') {
+    detail = '目标进程正在运行，但未收到 mod 心跳；请确认 mod 已在 Windhawk 中启用。';
+  } else if (status === 'unresponsive') {
+    detail = '目标进程正在运行，但心跳超过 90 秒未更新；请检查 Windhawk 与 mod。';
+  } else if (status === 'detecting') {
+    detail = '正在检测目标进程…';
+  } else if (status === 'disabled') {
+    detail = 'mod 已按主题开关恢复原生样式。';
+  } else if (status === 'no-theme') {
+    detail = '已加载 mod，但未找到 theme.json；请开启总开关以发布主题。';
+  } else if (status === 'unsupported-build') {
+    detail = `当前系统 Build ${t.build ?? '未知'} 暂不受支持。`;
+  } else if (status === 'version-unsupported') {
+    detail = `mod 版本 ${t.modVersion || '未知'} 低于最低要求 0.1.0，请重新导入 mod。`;
+  } else if (status === 'error') {
+    detail = t.error ? `错误：${t.error}` : 'mod 报告了未知错误。';
+  } else if (t.lastSeenAt) {
+    detail = `最后心跳：${formatWindhawkTime(t.lastSeenAt)}`;
+  }
+  return { label, detail, cls: WINDHAWK_STATUS_CLASS[status] || '' };
+}
+
+const WH_GLASS_MAP = {
+  subtle: { blur: 14, darkAlpha: 0.34, lightAlpha: 0.38 },
+  standard: { blur: 22, darkAlpha: 0.62, lightAlpha: 0.68 },
+  vivid: { blur: 32, darkAlpha: 0.86, lightAlpha: 0.90 },
+};
+
+function currentWindhawkSnippet(data = {}) {
+  const strength = WH_GLASS_MAP[data.glassStrength] ? data.glassStrength : 'standard';
+  const token = WH_GLASS_MAP[strength];
+  const isLight = data.themeMode === 'light';
+  const alpha = isLight ? token.lightAlpha : token.darkAlpha;
+  const alphaHex = Math.round(alpha * 255).toString(16).toUpperCase().padStart(2, '0');
+  const rgbHex = isLight ? 'F8FAFC' : '10121A';
+  return `<WindhawkBlur BlurAmount="${token.blur}" TintColor="#${alphaHex}${rgbHex}"/>`;
+}
+
+function renderWindhawk(data) {
+  const wh = data.windhawk || {};
+  const installed = wh.installed === true;
+
+  const summaryEl = byId('windhawkSummary');
+  if (summaryEl) {
+    summaryEl.textContent = installed ? '已检测到' : '未安装 Windhawk';
+    summaryEl.className = `badge ${installed ? 'ok' : 'warn'}`.trim();
+  }
+
+  const installBadge = byId('windhawkInstallBadge');
+  if (installBadge) {
+    installBadge.textContent = installed ? (wh.version ? `v${wh.version}` : '已安装') : '未安装';
+    installBadge.className = `badge ${installed ? 'ok' : 'warn'}`;
+  }
+  const installDetail = byId('windhawkInstallDetail');
+  if (installDetail) {
+    installDetail.textContent = installed
+      ? (wh.installLocation || '安装目录未知')
+      : '官方安装程序需要管理员权限；安装后请在 Explore 中安装推荐社区 mod。';
+  }
+
+  const snippetEl = byId('windhawkSnippetPreview');
+  if (snippetEl) snippetEl.textContent = currentWindhawkSnippet(data);
+
+  const noticeEl = byId('windhawkNotice');
+  if (noticeEl && !noticeEl.textContent) {
+    noticeEl.textContent = '切换上方的玻璃强度或外观模式时，配色代码会实时同步更新。';
+    noticeEl.className = '';
+  }
+}
+
 function render(data) {
   if (!data) return;
   lastState = data;
@@ -171,6 +294,7 @@ function render(data) {
     return row;
   }));
   document.querySelector('[data-action="focus"]').disabled = !data.canFocus;
+  renderWindhawk(data);
 
   byId('shortcuts').replaceChildren(...data.shortcuts.map(shortcut => {
     const row = element('div', '', 'row');
@@ -229,6 +353,51 @@ for (const control of controls) {
 }
 for (const action of document.querySelectorAll('[data-action]')) {
   action.onclick = () => change(action.dataset.action);
+}
+function bindWindhawkAction(id, fn) {
+  const btn = byId(id);
+  if (!btn) return;
+  btn.onclick = async () => {
+    notice.textContent = '';
+    btn.disabled = true;
+    try {
+      const state = await fn();
+      if (state) render(state);
+    } catch {
+      notice.textContent = '未能完成操作，请重新打开设置后重试。';
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+bindWindhawkAction('windhawkRefresh', () => window.settings.refreshWindhawk());
+const whCopyBtn = byId('windhawkCopySnippet');
+if (whCopyBtn) {
+  whCopyBtn.onclick = async () => {
+    const snippet = currentWindhawkSnippet(lastState || {});
+    const noticeEl = byId('windhawkNotice');
+    try {
+      await navigator.clipboard.writeText(snippet);
+      if (noticeEl) {
+        noticeEl.textContent = `已复制：${snippet}`;
+        noticeEl.className = '';
+      }
+    } catch {
+      if (noticeEl) {
+        noticeEl.textContent = '复制失败，请手动选中上方代码复制。';
+        noticeEl.className = 'error';
+      }
+    }
+  };
+}
+const whInstallBtn = byId('windhawkInstall');
+if (whInstallBtn) {
+  whInstallBtn.onclick = () => {
+    notice.textContent = '';
+    window.settings.openWindhawkInstall().catch(() => {
+      notice.textContent = '未能打开安装页面，请访问 https://windhawk.net/。';
+    });
+  };
 }
 document.addEventListener('keydown', event => {
   if (recordingKey) {

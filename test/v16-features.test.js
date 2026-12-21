@@ -72,7 +72,7 @@ test('parseLrc and findActiveLyric resolve current and next lines', () => {
 test('settings schema provides design tokens, topbar density, and control tiles', () => {
   const app = getAppearanceConfig({ accentColor: 'purple', glassStrength: 'vivid', topbarDensity: 'compact' });
   assert.equal(app.topbarDensity, 'compact');
-  assert.equal(app.glassTokens.blur, 34);
+  assert.equal(app.glassTokens.blur, 36);
   assert.equal(app.accentRgb, '167, 139, 250');
 
   const tiles = sanitizeControlTiles([{ id: 'bt', visible: false }, { id: 'bad', visible: true }]);
@@ -94,4 +94,16 @@ test('parseControlState preserves multi-monitor brightness list and protected pr
   assert.equal(st.monitors[1].brightness, 45);
   assert.equal(isProtectedProcessName('explorer.exe'), true);
   assert.equal(isProtectedProcessName('notepad.exe'), false);
+});
+
+test('settings schema validates themeMode and search exposes light/dark/auto commands', () => {
+  assert.equal(getAppearanceConfig({}).themeMode, 'auto');
+  assert.equal(getAppearanceConfig({ themeMode: 'light' }).themeMode, 'light');
+  assert.equal(getAppearanceConfig({ themeMode: 'dark' }).themeMode, 'dark');
+  assert.equal(getAppearanceConfig({ themeMode: 'invalid' }).themeMode, 'auto');
+
+  const darkHits = searchItems({ query: '> 夜间' });
+  assert.ok(darkHits.some((it) => it.actionId === 'theme:dark'));
+  const lightHits = searchItems({ query: '> 白天' });
+  assert.ok(lightHits.some((it) => it.actionId === 'theme:light'));
 });

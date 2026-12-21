@@ -1,4 +1,4 @@
-/* Glass Dock 统一 Design Tokens（accentColor / glassStrength 贯通全部窗口） */
+/* DewDock 统一 Design Tokens（accentColor / glassStrength 贯通全部窗口） */
 :root {
   --gd-accent: #60a5fa;
   --gd-accent-rgb: 96, 165, 250;
@@ -17,23 +17,32 @@ body.on-light {
   --gd-active-accent-rgb: var(--gd-accent-light-rgb);
 }
 
+/* 玻璃底色由强度 token 推导；定义在 body 上才能跟随 body[data-glass] 的 alpha 变化 */
+body {
+  --gd-glass-scrim: rgba(16, 18, 26, var(--gd-glass-alpha-dark));
+}
+
+body.on-light {
+  --gd-glass-scrim: rgba(242, 246, 252, var(--gd-glass-alpha-light));
+}
+
 body[data-glass="subtle"] {
-  --gd-glass-blur: 18px;
-  --gd-glass-alpha-dark: 0.56;
-  --gd-glass-alpha-light: 0.62;
-  --gd-rim-alpha: 0.42;
+  --gd-glass-blur: 10px;
+  --gd-glass-alpha-dark: 0.34;
+  --gd-glass-alpha-light: 0.38;
+  --gd-rim-alpha: 0.28;
 }
 
 body[data-glass="standard"] {
-  --gd-glass-blur: 26px;
-  --gd-glass-alpha-dark: 0.72;
-  --gd-glass-alpha-light: 0.78;
-  --gd-rim-alpha: 0.58;
+  --gd-glass-blur: 22px;
+  --gd-glass-alpha-dark: 0.62;
+  --gd-glass-alpha-light: 0.68;
+  --gd-rim-alpha: 0.56;
 }
 
 body[data-glass="vivid"] {
-  --gd-glass-blur: 34px;
-  --gd-glass-alpha-dark: 0.84;
-  --gd-glass-alpha-light: 0.88;
-  --gd-rim-alpha: 0.78;
+  --gd-glass-blur: 36px;
+  --gd-glass-alpha-dark: 0.86;
+  --gd-glass-alpha-light: 0.90;
+  --gd-rim-alpha: 0.92;
 }

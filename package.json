@@ -1,6 +1,6 @@
 {
   "name": "glass-dock",
-  "productName": "Glass Dock",
+  "productName": "DewDock",
   "version": "1.6.1",
   "private": true,
   "license": "MIT",
@@ -37,7 +37,7 @@
   },
   "build": {
     "appId": "com.bbing.glassdock",
-    "productName": "Glass Dock",
+    "productName": "DewDock",
     "asar": false,
     "directories": {
       "output": "dist",
@@ -79,7 +79,7 @@
           ]
         }
       ],
-      "artifactName": "Glass-Dock-${version}-${arch}-setup.${ext}"
+      "artifactName": "DewDock-${version}-${arch}-setup.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -87,12 +87,12 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Glass Dock",
+      "shortcutName": "DewDock",
       "include": "build/installer.nsh",
       "deleteAppDataOnUninstall": false
     },
     "portable": {
-      "artifactName": "Glass-Dock-${version}-portable.${ext}"
+      "artifactName": "DewDock-${version}-portable.${ext}"
     }
   }
 }

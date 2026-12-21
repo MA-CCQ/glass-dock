@@ -12,7 +12,7 @@ $tag = "v$version"
 $repo = Invoke-CheckedCommand node @('-p', "require('./lib/updates').repo")
 if ($repo -cne 'MA-CCQ/glass-dock') { throw 'Unexpected release repository' }
 $dist = "dist\$version"
-$assets = @("$dist\Glass-Dock-$version-x64-setup.exe", "$dist\Glass-Dock-$version-portable.exe", "$dist\Glass-Dock-$version-Share.zip", "$dist\SHA256SUMS.txt")
+$assets = @("$dist\DewDock-$version-x64-setup.exe", "$dist\DewDock-$version-portable.exe", "$dist\DewDock-$version-Share.zip", "$dist\SHA256SUMS.txt")
 $log = Get-Content CHANGELOG.md -Raw -Encoding UTF8
 $entry = ($log -split '(?m)^## ')[1]
 if (!$entry.StartsWith("$version ")) { throw 'Missing changelog entry' }
@@ -37,5 +37,5 @@ if (Invoke-CheckedCommand git @('status','--porcelain')) { throw 'Build modified
 Invoke-CheckedCommand git @('push','--atomic',"https://github.com/$repo.git",'HEAD:refs/heads/main',"refs/tags/$tag")
 $notesFile = "$dist\release-notes.md"
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot $notesFile), $notes)
-Invoke-CheckedCommand $GitHubCLI (@('release','create',$tag,'--repo',$repo,'--title',"Glass Dock $tag",'--notes-file',$notesFile) + $assets)
+Invoke-CheckedCommand $GitHubCLI (@('release','create',$tag,'--repo',$repo,'--title',"DewDock $tag",'--notes-file',$notesFile) + $assets)
 Invoke-CheckedCommand $GitHubCLI @('release','view',$tag,'--repo',$repo,'--json','url,assets')

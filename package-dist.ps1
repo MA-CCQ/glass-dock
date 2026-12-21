@@ -15,11 +15,11 @@ foreach ($file in @('main.js','lib\updates.js','lib\icons.js','tools\extract-ico
   if ((Get-PackageSha256 "$appDir\$file") -ne (Get-PackageSha256 "$PSScriptRoot\$file")) { throw "Package mismatch: $file" }
 }
 if (Get-ChildItem $appDir -Recurse -Filter '*.bak*') { throw 'Backup in package' }
-$files = @("$dist\Glass-Dock-$version-x64-setup.exe", "$dist\Glass-Dock-$version-portable.exe")
+$files = @("$dist\DewDock-$version-x64-setup.exe", "$dist\DewDock-$version-portable.exe")
 $sums = "$dist\SHA256SUMS.txt"
 $files | ForEach-Object { '{0}  {1}' -f (Get-PackageSha256 $_), (Split-Path $_ -Leaf) } | Set-Content -LiteralPath $sums -Encoding ASCII
 $guide = Join-Path $PSScriptRoot (Get-Content "$PSScriptRoot\package.json" -Raw -Encoding UTF8 | ConvertFrom-Json).build.extraResources[1].from
-$zip = "$dist\Glass-Dock-$version-Share.zip"
+$zip = "$dist\DewDock-$version-Share.zip"
 $temp = "$zip.$([guid]::NewGuid()).tmp"
 $archive = [IO.Compression.ZipFile]::Open($temp, 'Create')
 try {

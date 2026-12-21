@@ -86,13 +86,13 @@ test('downloadReleaseInstaller streams installer, reports progress, and verifies
     downloadReleaseInstaller,
   } = require('../lib/updates');
 
-  assert.equal(buildInstallerAssetName('v1.5.0'), 'Glass-Dock-1.5.0-x64-setup.exe');
-  assert.match(buildInstallerDownloadUrl('v1.5.0'), /\/v1\.5\.0\/Glass-Dock-1\.5\.0-x64-setup\.exe$/);
+  assert.equal(buildInstallerAssetName('v1.5.0'), 'DewDock-1.5.0-x64-setup.exe');
+  assert.match(buildInstallerDownloadUrl('v1.5.0'), /\/v1\.5\.0\/DewDock-1\.5\.0-x64-setup\.exe$/);
 
   const payload = Buffer.from('mock-installer-binary-content');
   const digest = crypto.createHash('sha256').update(payload).digest('hex');
-  const sumText = `${digest}  Glass-Dock-1.5.0-x64-setup.exe\n`;
-  assert.equal(parseSha256Sums(sumText, 'Glass-Dock-1.5.0-x64-setup.exe'), digest);
+  const sumText = `${digest}  DewDock-1.5.0-x64-setup.exe\n`;
+  assert.equal(parseSha256Sums(sumText, 'DewDock-1.5.0-x64-setup.exe'), digest);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gd-upd-'));
   try {
@@ -117,7 +117,7 @@ test('downloadReleaseInstaller streams installer, reports progress, and verifies
     assert.ok(progressEvents.some((p) => p.percent === 100));
 
     const badFetch = async (url) => {
-      if (url.endsWith('SHA256SUMS.txt')) return { ok: true, text: async () => `${'a'.repeat(64)}  Glass-Dock-1.5.0-x64-setup.exe` };
+      if (url.endsWith('SHA256SUMS.txt')) return { ok: true, text: async () => `${'a'.repeat(64)}  DewDock-1.5.0-x64-setup.exe` };
       return { ok: true, headers: { get: () => null }, arrayBuffer: async () => payload };
     };
     await assert.rejects(
@@ -136,7 +136,7 @@ test('downloadReleaseInstaller streams installer, reports progress, and verifies
     );
 
     // 取消下载时中止并清理旧包/临时文件
-    const staleFile = path.join(tmpDir, 'Glass-Dock-1.2.0-x64-setup.exe');
+    const staleFile = path.join(tmpDir, 'DewDock-1.2.0-x64-setup.exe');
     fs.writeFileSync(staleFile, 'old');
     const ac = new AbortController();
     ac.abort();

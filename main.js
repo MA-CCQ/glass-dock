@@ -1,4 +1,4 @@
-// Glass Dock —— 液态玻璃桌面壳（顶部三段胶囊状态栏 + 底部全功能放大镜 Dock）
+// DewDock —— 液态玻璃桌面壳（顶部三段胶囊状态栏 + 底部全功能放大镜 Dock）
 const { app, utilityProcess, BrowserWindow, screen, ipcMain, shell, Menu, globalShortcut, dialog, nativeImage, nativeTheme, net, Notification, clipboard } = require('electron');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
@@ -64,6 +64,8 @@ const {
   validateShortcutChange,
   sanitizeImportedConfig,
 } = require('./lib/settings-schema');
+const { createWindhawkIntegration } = require('./lib/windhawk-integration');
+const { publishTheme, getThemePath: getWindhawkThemePath } = require('./lib/windhawk-bridge');
 
 // 统一用户数据目录与 Windows Toast AppUserModelId，确保安装版与便携版配置及通知身份一致
 try { app.setPath('userData', path.join(app.getPath('appData'), 'glass-dock')); } catch {}
@@ -81,6 +83,9 @@ const PUBLIC_DESKTOP = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Des
 const DATA_DIR = app.getPath('userData');
 const PIN_DIR = path.join(DATA_DIR, 'pinned');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+const WINHAWK_THEME_PATH = getWindhawkThemePath(DATA_DIR);
+const IS_SAFE_STYLE = process.argv.includes('--safe-style');
+const windhawk = createWindhawkIntegration({ dataDir: DATA_DIR });
 
 const DEFAULT_PINS = ['飞书', '腾讯会议', '百度网盘', 'Steam', '雷神加速器', '暴雪战网'];
 const DEFAULT_CONFIG = {
@@ -109,6 +114,7 @@ const DEFAULT_CONFIG = {
   tileGap: 4,
   magnifierEnabled: true,
   glassStrength: 'standard',
+  themeMode: 'auto',
   accentColor: 'blue',
   topbarDensity: 'standard',
   controlTiles: [
@@ -118,6 +124,9 @@ const DEFAULT_CONFIG = {
     { id: 'taskbar', visible: true },
   ],
   onboardingDone: false,
+  windhawkStyleEnabled: false, // 系统样式总开关，默认关闭
+  windhawkStartMenu: true, // 系统样式目标：开始菜单
+  windhawkExplorer: true, // 系统样式目标：文件资源管理器
 };
 
 // 布局常量（与 panel.css / topbar.css 保持一致）
@@ -1011,7 +1020,7 @@ function captureTopbarBackdrop() {
     const lum = sumLum / (sw * sh);
     topbarLight = topbarLight ? lum >= 0.42 : lum > 0.50;
     topbarBackdropImg = nativeImage.createFromBitmap(buf, { width: sw, height: sh }).toDataURL();
-    topbarWin.webContents.send('topbar-backdrop', topbarLight);
+    topbarWin.webContents.send('topbar-backdrop', resolveThemeLight(topbarLight));
     topbarWin.webContents.send('topbar-backdrop-image', topbarBackdropImg);
   } catch (e) {
     log('captureTopbarBackdrop failed', e.message);
@@ -1333,7 +1342,7 @@ function updateBackdropLight(l) {
   const next = backdropLight ? l >= 0.40 : l > 0.48;
   backdropLight = next;
   log('backdrop', l.toFixed(2), backdropLight ? 'light' : 'dark');
-  if (alive(panelWin)) panelWin.webContents.send('backdrop', backdropLight);
+  if (alive(panelWin)) panelWin.webContents.send('backdrop', resolveThemeLight(backdropLight));
   pushHandleState({ light: backdropLight });
 }
 function pushBackdrop() {
@@ -1637,12 +1646,31 @@ function registerBarShortcuts() {
   }
 }
 
+function resolveThemeLight(sampledLight) {
+  if (config.themeMode === 'light') return true;
+  if (config.themeMode === 'dark') return false;
+  return Boolean(sampledLight);
+}
+
+function applyThemeModeToAll() {
+  if (alive(topbarWin)) topbarWin.webContents.send('topbar-backdrop', resolveThemeLight(topbarLight));
+  if (alive(panelWin)) panelWin.webContents.send('backdrop', resolveThemeLight(backdropLight));
+  if (alive(winPickerWin)) winPickerWin.webContents.send('win-picker-backdrop', resolveThemeLight(winPickerLight || backdropLight));
+  if (alive(trayWin)) trayWin.webContents.send('tray-backdrop', resolveThemeLight(trayLight || topbarLight));
+  if (alive(sysinfoWin)) sysinfoWin.webContents.send('sysinfo-backdrop', resolveThemeLight(sysinfoLight || topbarLight));
+  if (alive(controlWin)) controlWin.webContents.send('control-backdrop', resolveThemeLight(controlLight || topbarLight));
+  if (alive(calendarWin)) calendarWin.webContents.send('calendar-backdrop', resolveThemeLight(calendarLight || topbarLight));
+  if (alive(searchWin)) searchWin.webContents.send('search-backdrop', resolveThemeLight(searchLight || topbarLight));
+}
+
+function sendAppearance(win) {
+  if (!alive(win)) return;
+  win.webContents.send('appearance', getAppearanceConfig(config));
+}
+
 function pushAppearance() {
-  const appearance = getAppearanceConfig(config);
-  const targets = [panelWin, topbarWin, controlWin, sysinfoWin, searchWin];
-  for (const w of targets) {
-    if (alive(w)) w.webContents.send('appearance', appearance);
-  }
+  for (const w of BrowserWindow.getAllWindows()) sendAppearance(w);
+  applyThemeModeToAll();
 }
 
 // 在 Explorer 显示任务栏前同步撤下两个窗口，避免收起动画、延迟显示或触底唤起造成重叠。
@@ -1860,18 +1888,19 @@ function createWindows() {
     skipTaskbar: true,
     alwaysOnTop: true,
     backgroundColor: '#00000000',
-    title: 'Glass Dock',
+    title: 'DewDock',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   panelWin.loadFile(path.join(__dirname, 'renderer', 'panel.html'));
   // 页面加载完成前发出的 state / visible 会丢失（冷启动时窗口先 show 后加载），这里补发一次
   panelWin.webContents.on('did-finish-load', () => {
     if (!panelWin || panelWin.isDestroyed()) return;
+    sendAppearance(panelWin);
     panelWin.webContents.send('state', state);
     panelWin.webContents.send('windows', windowsPayload);
     if (visible) {
       panelWin.webContents.send('visible', true);
-      panelWin.webContents.send('backdrop', backdropLight);
+      panelWin.webContents.send('backdrop', resolveThemeLight(backdropLight));
       if (backdropImg) panelWin.webContents.send('backdrop-image', backdropImg);
     }
   });
@@ -1933,6 +1962,7 @@ function createWindows() {
   topbarWin.loadFile(path.join(__dirname, 'renderer', 'topbar.html'));
   topbarWin.webContents.on('did-finish-load', () => {
     if (!alive(topbarWin)) return;
+    sendAppearance(topbarWin);
     sendTopbarStatus();
     if (topbarEnabled() && !IS_SELFTEST) {
       applyTopbarLayerNow();
@@ -2125,10 +2155,10 @@ function showWinPicker(req, { pinned = false, focus = false } = {}) {
   if (snap) {
     winPickerLight = winPickerLight ? snap.lum >= 0.42 : snap.lum > 0.50;
     winPickerWin.webContents.send('win-picker-backdrop-image', snap.url);
-    winPickerWin.webContents.send('win-picker-backdrop', winPickerLight);
+    winPickerWin.webContents.send('win-picker-backdrop', resolveThemeLight(winPickerLight));
   } else {
     winPickerWin.webContents.send('win-picker-backdrop-image', '');
-    winPickerWin.webContents.send('win-picker-backdrop', backdropLight);
+    winPickerWin.webContents.send('win-picker-backdrop', resolveThemeLight(backdropLight));
   }
 
   winPickerData = {
@@ -2353,10 +2383,10 @@ async function showTrayPopup() {
     trayBackdropImg = snap.url;
     trayLight = trayLight ? snap.lum >= 0.42 : snap.lum > 0.50;
     trayWin.webContents.send('tray-backdrop-image', trayBackdropImg);
-    trayWin.webContents.send('tray-backdrop', trayLight);
+    trayWin.webContents.send('tray-backdrop', resolveThemeLight(trayLight));
   } else {
     trayWin.webContents.send('tray-backdrop-image', '');
-    trayWin.webContents.send('tray-backdrop', topbarLight);
+    trayWin.webContents.send('tray-backdrop', resolveThemeLight(topbarLight));
   }
   trayWin.webContents.send('tray-items', items);
   trayVisible = true;
@@ -2477,6 +2507,7 @@ function ensureSysinfoWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   sysinfoWin.loadFile(path.join(__dirname, 'renderer', 'sysinfo.html'));
+  sysinfoWin.webContents.on('did-finish-load', () => sendAppearance(sysinfoWin));
   sysinfoWin.on('blur', () => {
     if (sysinfoVisible) hideSysinfoPopup();
   });
@@ -2510,10 +2541,10 @@ function showSysinfoPopup(tab = 'perf') {
     if (snap) {
       sysinfoLight = sysinfoLight ? snap.lum >= 0.42 : snap.lum > 0.50;
       win.webContents.send('sysinfo-backdrop-image', snap.url);
-      win.webContents.send('sysinfo-backdrop', sysinfoLight);
+      win.webContents.send('sysinfo-backdrop', resolveThemeLight(sysinfoLight));
     } else {
       win.webContents.send('sysinfo-backdrop-image', '');
-      win.webContents.send('sysinfo-backdrop', topbarLight);
+      win.webContents.send('sysinfo-backdrop', resolveThemeLight(topbarLight));
     }
     sysinfoVisible = true;
     win.webContents.send('sysinfo-data', getSysinfoPayload(true));
@@ -2588,6 +2619,7 @@ function getControlPayload() {
     nativeTaskbarHidden: win32.isNativeTaskbarHidden(),
     batteryText: formatBatteryLabel(topbarStatus.battery || win32.getBatteryStatus()),
     controlTiles: appCfg.controlTiles,
+    themeMode: appCfg.themeMode,
   };
 }
 
@@ -2640,6 +2672,7 @@ function ensureControlWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   controlWin.loadFile(path.join(__dirname, 'renderer', 'control.html'));
+  controlWin.webContents.on('did-finish-load', () => sendAppearance(controlWin));
   controlWin.on('blur', () => {
     if (controlVisible) hideControlPopup();
   });
@@ -2665,10 +2698,10 @@ function showControlPopup() {
     if (snap) {
       controlLight = controlLight ? snap.lum >= 0.42 : snap.lum > 0.50;
       win.webContents.send('control-backdrop-image', snap.url);
-      win.webContents.send('control-backdrop', controlLight);
+      win.webContents.send('control-backdrop', resolveThemeLight(controlLight));
     } else {
       win.webContents.send('control-backdrop-image', '');
-      win.webContents.send('control-backdrop', topbarLight);
+      win.webContents.send('control-backdrop', resolveThemeLight(topbarLight));
     }
     controlVisible = true;
     win.webContents.send('control-data', getControlPayload());
@@ -2776,6 +2809,7 @@ function ensureCalendarWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   calendarWin.loadFile(path.join(__dirname, 'renderer', 'calendar.html'));
+  calendarWin.webContents.on('did-finish-load', () => sendAppearance(calendarWin));
   calendarWin.on('blur', () => { if (calendarVisible) hideCalendarPopup(); });
   calendarWin.on('closed', () => { calendarWin = null; calendarVisible = false; });
   return calendarWin;
@@ -2795,10 +2829,10 @@ function showCalendarPopup() {
     if (snap) {
       calendarLight = calendarLight ? snap.lum >= 0.42 : snap.lum > 0.50;
       win.webContents.send('calendar-backdrop-image', snap.url);
-      win.webContents.send('calendar-backdrop', calendarLight);
+      win.webContents.send('calendar-backdrop', resolveThemeLight(calendarLight));
     } else {
       win.webContents.send('calendar-backdrop-image', '');
-      win.webContents.send('calendar-backdrop', topbarLight);
+      win.webContents.send('calendar-backdrop', resolveThemeLight(topbarLight));
     }
     calendarVisible = true;
     win.webContents.send('calendar-data', getCalendarPayload());
@@ -2880,6 +2914,7 @@ function ensureSearchWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   searchWin.loadFile(path.join(__dirname, 'renderer', 'search.html'));
+  searchWin.webContents.on('did-finish-load', () => sendAppearance(searchWin));
   searchWin.on('blur', () => { if (searchVisible) hideSearchPopup(); });
   searchWin.on('closed', () => { searchWin = null; searchVisible = false; });
   return searchWin;
@@ -2900,10 +2935,10 @@ function showSearchPopup() {
     if (snap) {
       searchLight = searchLight ? snap.lum >= 0.42 : snap.lum > 0.50;
       win.webContents.send('search-backdrop-image', snap.url);
-      win.webContents.send('search-backdrop', searchLight);
+      win.webContents.send('search-backdrop', resolveThemeLight(searchLight));
     } else {
       win.webContents.send('search-backdrop-image', '');
-      win.webContents.send('search-backdrop', topbarLight);
+      win.webContents.send('search-backdrop', resolveThemeLight(topbarLight));
     }
     searchVisible = true;
     win.show();
@@ -2945,7 +2980,7 @@ function checkDueReminders() {
     try {
       if (Notification.isSupported && Notification.isSupported()) {
         const prefix = r.time ? `${r.time} · ` : '全天 · ';
-        new Notification({ title: 'Glass Dock 日程提醒', body: `${prefix}${r.title}` }).show();
+        new Notification({ title: 'DewDock 日程提醒', body: `${prefix}${r.title}` }).show();
       }
     } catch {}
   }
@@ -2953,7 +2988,7 @@ function checkDueReminders() {
 }
 
 // 按权限安全启动/唤起应用：
-// - 若 Glass Dock 以高权限（任务计划）运行，启动新应用或唤起普通权限后台应用时通过桌面 explorer.exe 代理启动，
+// - 若 DewDock 以高权限（任务计划）运行，启动新应用或唤起普通权限后台应用时通过桌面 explorer.exe 代理启动，
 //   保证微信等日常软件以普通用户权限运行（不破坏拖拽、不与非管理员实例发生 UIPI 冲突）；
 // - 若目标后台进程本身已在高权限运行，则直接同权限唤起，确保单实例 IPC 正常通信。
 function openPathSafe(targetPath, matchPid = 0, onErr = null) {
@@ -3317,6 +3352,133 @@ let settingsLastNotice = '';
 let latestUpdateTag = '';
 let updateDownloading = false;
 let updateProgress = null;
+let windhawkLastPublish = null;
+let windhawkLastNotice = '';
+let windhawkPublishTimer = null;
+let windhawkSettingsTimer = null;
+let windhawkLastPollSignature = '';
+let windhawkRefreshPromise = null;
+let windhawkPublishPaused = IS_SAFE_STYLE;
+const WINHAWK_PUBLISH_KEYS = new Set([
+  'windhawkStyleEnabled', 'windhawkStartMenu', 'windhawkExplorer',
+  'glassStrength', 'themeMode', 'accentColor',
+]);
+
+function windhawkStateView() {
+  let state;
+  try {
+    state = windhawk.getWindhawkState(config);
+  } catch (err) {
+    state = {
+      installed: false,
+      version: '',
+      installLocation: '',
+      source: '',
+      enabled: !!config.windhawkStyleEnabled,
+      themeRevision: null,
+      themePath: WINHAWK_THEME_PATH,
+      processKnown: false,
+      targets: {},
+      lastCheckedAt: new Date().toISOString(),
+    };
+    windhawkLastNotice = `读取 Windhawk 状态失败：${err && err.message ? err.message : err}`;
+  }
+  return {
+    ...state,
+    paused: windhawkPublishPaused,
+    lastPublish: windhawkLastPublish,
+    lastNotice: windhawkLastNotice,
+  };
+}
+
+function windhawkSignature(view) {
+  if (!view) return '';
+  const { lastCheckedAt, ...stable } = view;
+  return JSON.stringify(stable);
+}
+
+function publishWindhawkNow(opts = {}) {
+  if (windhawkPublishPaused && !opts.ignorePause) return null;
+  try {
+    const state = { themePath: WINHAWK_THEME_PATH };
+    if (opts.enabledOverride !== undefined) state.enabled = opts.enabledOverride;
+    const result = publishTheme(config, state);
+    if (result && result.ok) {
+      windhawkLastPublish = {
+        ok: true, revision: result.revision, error: '', at: new Date().toISOString(),
+      };
+    } else {
+      const error = result && result.error ? String(result.error) : 'unknown-error';
+      windhawkLastPublish = { ok: false, revision: null, error, at: new Date().toISOString() };
+      windhawkLastNotice = `系统样式发布失败：${error}`;
+    }
+    return result;
+  } catch (err) {
+    const error = err && err.message ? err.message : String(err);
+    windhawkLastPublish = { ok: false, revision: null, error, at: new Date().toISOString() };
+    windhawkLastNotice = `系统样式发布失败：${error}`;
+    return { ok: false, error };
+  }
+}
+
+function scheduleWindhawkPublish() {
+  if (windhawkPublishPaused) return;
+  if (windhawkPublishTimer) clearTimeout(windhawkPublishTimer);
+  windhawkPublishTimer = setTimeout(() => {
+    windhawkPublishTimer = null;
+    publishWindhawkNow();
+    if (alive(settingsWin)) notifySettings();
+  }, 150);
+}
+
+async function refreshWindhawkState(opts = {}) {
+  if (windhawkRefreshPromise) return windhawkRefreshPromise;
+  const pending = windhawk.refreshWindhawk({ config, force: opts.force === true }).catch((err) => {
+    windhawkLastNotice = `刷新 Windhawk 状态失败：${err && err.message ? err.message : err}`;
+    return null;
+  });
+  windhawkRefreshPromise = pending;
+  try {
+    return await pending;
+  } finally {
+    if (windhawkRefreshPromise === pending) windhawkRefreshPromise = null;
+  }
+}
+
+function stopWindhawkPolling() {
+  if (windhawkSettingsTimer) clearInterval(windhawkSettingsTimer);
+  windhawkSettingsTimer = null;
+}
+
+function startWindhawkPolling() {
+  stopWindhawkPolling();
+  windhawkLastPollSignature = '';
+  const tick = async () => {
+    if (!alive(settingsWin)) {
+      stopWindhawkPolling();
+      return;
+    }
+    await refreshWindhawkState();
+    if (!alive(settingsWin)) {
+      stopWindhawkPolling();
+      return;
+    }
+    const view = windhawkStateView();
+    const signature = windhawkSignature(view);
+    if (signature !== windhawkLastPollSignature) {
+      windhawkLastPollSignature = signature;
+      settingsWin.webContents.send('settings-state', settingsState());
+    }
+  };
+  tick();
+  windhawkSettingsTimer = setInterval(tick, 2000);
+}
+
+function windhawkModsDir() {
+  if (app.isPackaged) return path.join(process.resourcesPath || '', 'mods', 'windhawk');
+  return path.join(__dirname, 'mods', 'windhawk');
+}
+
 function settingsState() {
   const shortcuts = barShortcuts.map(({ key, label, registered }) => ({
     key, label, value: config[key] || '', registered: !!registered,
@@ -3342,11 +3504,16 @@ function settingsState() {
     tileGap: appCfg.tileGap,
     magnifierEnabled: appCfg.magnifierEnabled,
     glassStrength: appCfg.glassStrength,
+    themeMode: appCfg.themeMode,
     accentColor: appCfg.accentColor,
     topbarDensity: appCfg.topbarDensity,
     controlTiles: appCfg.controlTiles,
     hotZoneWidth: appCfg.hotZoneWidth,
     dwellMs: appCfg.dwellMs,
+    windhawkStyleEnabled: !!config.windhawkStyleEnabled,
+    windhawkStartMenu: config.windhawkStartMenu !== false,
+    windhawkExplorer: config.windhawkExplorer !== false,
+    windhawk: windhawkStateView(),
     latestTag: latestUpdateTag,
     updateDownloading,
     updateProgress,
@@ -3364,19 +3531,25 @@ function openSettings() {
   if (alive(settingsWin)) {
     if (settingsWin.isMinimized()) settingsWin.restore();
     settingsWin.show();
+    if (!windhawkSettingsTimer) startWindhawkPolling();
     notifySettings();
     return;
   }
   const win = settingsWin = new BrowserWindow({
     width: 724, height: 534, minWidth: 580, minHeight: 415, show: false,
-    title: 'Glass Dock 设置', autoHideMenuBar: true, backgroundMaterial: 'mica',
+    title: 'DewDock 设置', autoHideMenuBar: true, backgroundMaterial: 'mica',
     backgroundColor: '#00000000',
     webPreferences: { preload: path.join(__dirname, 'renderer', 'settings-preload.js'),
       contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.setMenu(null);
   win.once('ready-to-show', () => { if (alive(win)) win.show(); });
-  win.on('closed', () => { if (settingsWin === win) settingsWin = null; });
+  win.webContents.once('did-finish-load', () => { if (alive(win)) notifySettings(); });
+  win.on('closed', () => {
+    if (settingsWin === win) settingsWin = null;
+    stopWindhawkPolling();
+  });
+  startWindhawkPolling();
   win.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
 }
 
@@ -3395,7 +3568,7 @@ function openOnboarding(force = false) {
     height: 516,
     resizable: false,
     show: false,
-    title: '欢迎使用 Glass Dock',
+    title: '欢迎使用 DewDock',
     autoHideMenuBar: true,
     backgroundMaterial: 'mica',
     backgroundColor: '#00000000',
@@ -3458,9 +3631,9 @@ async function startInAppUpdateDownload(tag = latestUpdateTag) {
     notifySettings();
     const ask = await dialog.showMessageBox({
       type: 'info',
-      title: 'Glass Dock · 更新已就绪',
-      message: `Glass Dock ${targetTag} 安装包已通过 SHA256 校验`,
-      detail: `文件位置：${res.filePath}\n点击“立即安装”将启动安装向导并自动退出当前 Glass Dock，避免文件被占用。`,
+      title: 'DewDock · 更新已就绪',
+      message: `DewDock ${targetTag} 安装包已通过 SHA256 校验`,
+      detail: `文件位置：${res.filePath}\n点击“立即安装”将启动安装向导并自动退出当前 DewDock，避免文件被占用。`,
       buttons: ['立即安装', '打开所在文件夹', '稍后'],
       defaultId: 0,
       cancelId: 2,
@@ -3556,7 +3729,7 @@ function changeSetting(key, value) {
       config.magnifierEnabled = value;
       pushAppearance();
       break;
-    case 'glassStrength': case 'accentColor': case 'topbarDensity': case 'controlTiles': {
+    case 'glassStrength': case 'themeMode': case 'accentColor': case 'topbarDensity': case 'controlTiles': {
       const next = getAppearanceConfig({ ...config, [key]: value });
       config[key] = next[key];
       pushAppearance();
@@ -3592,8 +3765,8 @@ function changeSetting(key, value) {
     case 'exportConfig':
       if (dialog && typeof dialog.showSaveDialog === 'function') {
         dialog.showSaveDialog(settingsWin, {
-          title: '导出 Glass Dock 配置',
-          defaultPath: path.join(USER_DESKTOP, 'glass-dock-config.json'),
+          title: '导出 DewDock 配置',
+          defaultPath: path.join(USER_DESKTOP, 'dewdock-config.json'),
           filters: [{ name: 'JSON 配置文件', extensions: ['json'] }],
         }).then((r) => {
           if (!r || r.canceled || !r.filePath) return;
@@ -3609,7 +3782,7 @@ function changeSetting(key, value) {
     case 'importConfig':
       if (dialog && typeof dialog.showOpenDialog === 'function') {
         dialog.showOpenDialog(settingsWin, {
-          title: '导入 Glass Dock 配置',
+          title: '导入 DewDock 配置',
           filters: [{ name: 'JSON 配置文件', extensions: ['json'] }],
           properties: ['openFile'],
         }).then((r) => {
@@ -3626,6 +3799,7 @@ function changeSetting(key, value) {
           const { config: nextCfg } = sanitizeLoadedConfig({ ...config, ...sanitized, initialized: true }, DEFAULT_CONFIG);
           config = nextCfg;
           saveConfig();
+          scheduleWindhawkPublish();
           if (config.hideNativeTaskbar !== prevHideTaskbar) {
             applyNativeTaskbarSetting(config.hideNativeTaskbar);
           }
@@ -3669,14 +3843,86 @@ function changeSetting(key, value) {
       if (key === 'includePublicDesktop') refresh();
       if (key === 'dockAlwaysVisible' && value && !visible && !dockSuppressed) showPanel(false);
       break;
+    case 'windhawkStyleEnabled': {
+      if (typeof value !== 'boolean') return;
+      if (value) {
+        const detection = windhawk.detectWindhawk();
+        if (!detection.installed) {
+          settingsLastNotice = '尚未检测到 Windhawk，请先安装后再启用系统样式。';
+          notifySettings();
+          return;
+        }
+      }
+      config.windhawkStyleEnabled = value;
+      break;
+    }
+    case 'windhawkStartMenu': case 'windhawkExplorer':
+      if (typeof value !== 'boolean') return;
+      config[key] = value;
+      break;
     default: return;
   }
   saveConfig();
+  if (WINHAWK_PUBLISH_KEYS.has(key)) {
+    scheduleWindhawkPublish();
+    if (key.startsWith('windhawk')) notifySettings();
+  }
+}
+function isSettingsSender(event) {
+  return alive(settingsWin) && event.sender === settingsWin.webContents;
 }
 ipcMain.handle('settings-change', (event, key, value) => {
-  if (!alive(settingsWin) || event.sender !== settingsWin.webContents) return null;
+  if (!isSettingsSender(event)) return null;
   changeSetting(key, value);
   return settingsState();
+});
+ipcMain.handle('windhawk-refresh', async (event) => {
+  if (!isSettingsSender(event)) return null;
+  await refreshWindhawkState({ force: true });
+  windhawkLastNotice = '状态已刷新。';
+  return settingsState();
+});
+ipcMain.handle('windhawk-reapply', async (event) => {
+  if (!isSettingsSender(event)) return null;
+  windhawkPublishPaused = false;
+  windhawkLastNotice = '';
+  const result = publishWindhawkNow();
+  if (result && result.ok) windhawkLastNotice = `已重新发布主题（修订 ${result.revision}）。`;
+  else if (result) windhawkLastNotice = `主题发布失败：${result.error}`;
+  await refreshWindhawkState();
+  notifySettings();
+  return settingsState();
+});
+ipcMain.handle('windhawk-reset', async (event) => {
+  if (!isSettingsSender(event)) return null;
+  windhawkPublishPaused = false;
+  config.windhawkStyleEnabled = false;
+  config.windhawkStartMenu = true;
+  config.windhawkExplorer = true;
+  saveConfig();
+  const result = publishWindhawkNow();
+  windhawkLastNotice = result && result.ok
+    ? '已恢复默认并关闭系统样式；如需彻底移除，可在 Windhawk 中停用两个 mod。'
+    : `恢复默认时发布关闭主题失败：${result ? result.error : 'unknown-error'}`;
+  await refreshWindhawkState();
+  notifySettings();
+  return settingsState();
+});
+ipcMain.handle('windhawk-install-guide', (event) => {
+  if (!isSettingsSender(event)) return null;
+  shell.openExternal('https://windhawk.net/').catch(() => {});
+  return { ok: true };
+});
+ipcMain.handle('windhawk-import-guide', (event) => {
+  if (!isSettingsSender(event)) return null;
+  const dir = windhawkModsDir();
+  if (!fs.existsSync(dir)) {
+    windhawkLastNotice = '未找到 mod 目录，请更新 DewDock 或查看文档 docs/windhawk-integration.md。';
+    notifySettings();
+    return { ok: false };
+  }
+  shell.openPath(dir).catch(() => {});
+  return { ok: true };
 });
 
 function bgMenu() {
@@ -3686,7 +3932,7 @@ function bgMenu() {
       enabled: !!barsSnapshot || !!barShortcuts[2].registered || !!config.focusPeek, click: toggleBothBars },
     { label: '设置…', click: openSettings },
     { type: 'separator' },
-    { label: '退出 Glass Dock', click: () => app.quit() },
+    { label: '退出 DewDock', click: () => app.quit() },
   ];
 }
 
@@ -3787,7 +4033,7 @@ ipcMain.on('context', (_e, info) => {
         label: '移到回收站…',
         click: async () => {
           menuOpen = true;
-          const r = await dialog.showMessageBox(panelWin, { type: 'question', buttons: ['移到回收站', '取消'], defaultId: 1, cancelId: 1, title: 'Glass Dock', message: `把「${item.name}」移到回收站？`, detail: '可以在回收站里还原。' });
+          const r = await dialog.showMessageBox(panelWin, { type: 'question', buttons: ['移到回收站', '取消'], defaultId: 1, cancelId: 1, title: 'DewDock', message: `把「${item.name}」移到回收站？`, detail: '可以在回收站里还原。' });
           menuOpen = false;
           if (r.response === 0) await shell.trashItem(item.path).catch((err) => dialog.showErrorBox('删除失败', err.message));
         },
@@ -4175,6 +4421,15 @@ ipcMain.on('control-action', (e, payload) => {
     });
     return;
   }
+  if (name === 'setThemeMode') {
+    const mode = ['auto', 'light', 'dark'].includes(value) ? value : 'auto';
+    config.themeMode = mode;
+    saveConfig();
+    pushAppearance();
+    pushControlData();
+    notifySettings();
+    return;
+  }
   if (name === 'toggleFocus') {
     hideControlPopup();
     toggleBothBars();
@@ -4267,6 +4522,17 @@ ipcMain.on('search-execute', (e, item) => {
     return;
   }
   if (item.type === 'action') {
+    if (String(item.actionId || '').startsWith('theme:')) {
+      const mode = String(item.actionId).slice(6);
+      if (['auto', 'light', 'dark'].includes(mode)) {
+        config.themeMode = mode;
+        saveConfig();
+        pushAppearance();
+        pushControlData();
+        notifySettings();
+      }
+      return;
+    }
     if (String(item.actionId || '').startsWith('layout:')) {
       const preset = String(item.actionId).slice(7);
       const disp = activeDisplay ? activeDisplay() : screen.getPrimaryDisplay();
@@ -4470,7 +4736,7 @@ function requestAccessibleMenu(it, current, fallback) {
     fallback();
   };
   try {
-    worker = utilityProcess.fork(path.join(__dirname, 'lib', 'tray-uia.js'), [], { serviceName: 'Glass Dock Tray' });
+    worker = utilityProcess.fork(path.join(__dirname, 'lib', 'tray-uia.js'), [], { serviceName: 'DewDock Tray' });
     activeTrayLookup = stop;
     timer = setTimeout(() => finish(false), 1000);
     worker.on('exit', () => finish(false));
@@ -4514,6 +4780,15 @@ app.whenReady().then(async () => {
   if (!IS_SELFTEST && configNeedsSave) {
     configNeedsSave = false;
     saveConfig();
+  }
+  if (!IS_SELFTEST) {
+    if (windhawkPublishPaused) {
+      publishWindhawkNow({ enabledOverride: false, ignorePause: true });
+      windhawkLastNotice = '已按 --safe-style 发布关闭主题，自动发布已暂停。';
+    } else if (config.windhawkStyleEnabled || fs.existsSync(WINHAWK_THEME_PATH)) {
+      publishWindhawkNow();
+    }
+    refreshWindhawkState({ force: true });
   }
   const freshInstall = !config.initialized && !config.onboardingDone;
   if (!IS_SELFTEST) initDefaultPins();

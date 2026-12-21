@@ -1,13 +1,31 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   DEFAULT_SHORTCUTS,
+  GLASS_STRENGTHS,
   getAppearanceConfig,
   normalizeAccelerator,
   validateShortcutChange,
   sanitizeImportedConfig,
 } = require('../lib/settings-schema');
+
+test('GLASS_TOKENS stays in sync with renderer/tokens.css glass strengths', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'tokens.css'), 'utf8');
+  for (const strength of GLASS_STRENGTHS) {
+    const block = new RegExp(`body\\[data-glass="${strength}"\\]\\s*\\{([\\s\\S]*?)\\}`).exec(css);
+    assert.ok(block, `missing body[data-glass="${strength}"] block in tokens.css`);
+    const blur = Number(/--gd-glass-blur:\s*([\d.]+)px/.exec(block[1])?.[1]);
+    const darkAlpha = Number(/--gd-glass-alpha-dark:\s*([\d.]+)/.exec(block[1])?.[1]);
+    const lightAlpha = Number(/--gd-glass-alpha-light:\s*([\d.]+)/.exec(block[1])?.[1]);
+    const rimAlpha = Number(/--gd-rim-alpha:\s*([\d.]+)/.exec(block[1])?.[1]);
+    assert.deepEqual(getAppearanceConfig({ glassStrength: strength }).glassTokens, {
+      blur, darkAlpha, lightAlpha, rimAlpha,
+    }, `glassStrength "${strength}" differs between settings-schema.js and tokens.css`);
+  }
+});
 
 test('getAppearanceConfig clamps iconSize, tileGap, hotZoneWidth, dwellMs and resolves accents', () => {
   const cfg = getAppearanceConfig({

@@ -189,6 +189,11 @@ document.addEventListener('keydown', (e) => {
 render();
 if (window.calendarPopup) {
   window.calendarPopup.onData(applyServerData);
+  if (window.calendarPopup.onAppearance) {
+    window.calendarPopup.onAppearance((a) => {
+      if (window.applyGlassTokens) window.applyGlassTokens(a);
+    });
+  }
   window.calendarPopup.onVisible((v) => cardEl.classList.toggle('in', Boolean(v)));
   window.calendarPopup.onBackdrop((light) => document.body.classList.toggle('on-light', Boolean(light)));
   window.calendarPopup.onBackdropImage((url) => {

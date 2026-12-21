@@ -640,8 +640,32 @@ body.dock-reordering * {
   #pins[data-drop]::before { border-color: Highlight; }
   #pins[data-drop]::after { background: Highlight; }
 }
-body[data-glass="subtle"] .backdrop-img { filter: blur(14px) saturate(1.22); opacity: 0.72; }
-body[data-glass="vivid"] .backdrop-img { filter: blur(28px) saturate(2.08); }
+/* 三档液态玻璃强度：同时拉开模糊度、饱和度、底色遮罩与高光描边 */
+body[data-glass="subtle"] .backdrop-img { filter: blur(9px) saturate(1.18) brightness(1.06); opacity: 0.62; }
+body[data-glass="subtle"] .shell { box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.18); }
+body[data-glass="subtle"] .glass-tint { opacity: 0.38; }
+body[data-glass="subtle"] .rim { opacity: 0.45; }
+
+body[data-glass="standard"] .backdrop-img { filter: blur(22px) saturate(1.65); opacity: 0.92; }
+body[data-glass="standard"] .glass-tint { opacity: 0.78; }
+body[data-glass="standard"] .rim { opacity: 0.82; }
+
+body[data-glass="vivid"] .backdrop-img { filter: blur(36px) saturate(2.35) contrast(1.12); opacity: 1; }
+body[data-glass="vivid"] .shell { box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48), inset 0 0 0 1.25px rgba(255, 255, 255, 0.42); }
+body[data-glass="vivid"] .glass-tint { opacity: 1.25; }
+body[data-glass="vivid"] .rim { opacity: 1; filter: brightness(1.3); }
+body[data-glass="vivid"] .shell.has-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgba(14, 18, 28, 0.32);
+  pointer-events: none;
+  z-index: 0;
+}
+body[data-glass="vivid"].on-light .shell.has-backdrop::after {
+  background: rgba(244, 248, 255, 0.36);
+}
 @media (prefers-contrast: more) {
   .shell { background: rgb(18, 18, 20); }
   body.on-light .shell { background: rgb(250, 250, 252); }

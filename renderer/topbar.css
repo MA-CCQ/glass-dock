@@ -112,7 +112,20 @@ html, body {
   z-index: 1;
   background:
     linear-gradient(170deg, var(--tint-top) 0%, var(--tint-mid) 44%, var(--tint-bot) 100%),
-    linear-gradient(180deg, var(--scrim-top), var(--scrim-bot));
+    linear-gradient(
+      180deg,
+      rgba(16, 18, 26, calc(var(--gd-glass-alpha-dark, 0.72) * 0.7)),
+      rgba(16, 18, 26, calc(var(--gd-glass-alpha-dark, 0.72) * 0.55))
+    );
+}
+body.on-light .glass-tint {
+  background:
+    linear-gradient(170deg, var(--tint-top) 0%, var(--tint-mid) 44%, var(--tint-bot) 100%),
+    linear-gradient(
+      180deg,
+      rgba(242, 246, 252, calc(var(--gd-glass-alpha-light, 0.78) * 0.6)),
+      rgba(242, 246, 252, calc(var(--gd-glass-alpha-light, 0.78) * 0.5))
+    );
 }
 
 .sheen {
@@ -530,17 +543,8 @@ body.on-light .media-progress {
 .pill-backdrop {
   filter: blur(var(--gd-glass-blur, 22px)) saturate(1.75) brightness(1.03);
 }
-body[data-glass="subtle"] .pill {
-  background: rgba(20, 24, 32, 0.48);
-}
-body[data-glass="subtle"].on-light .pill {
-  background: rgba(244, 247, 252, 0.54);
-}
-body[data-glass="vivid"] .pill {
-  background: rgba(16, 20, 28, 0.80);
-}
-body[data-glass="vivid"].on-light .pill {
-  background: rgba(242, 246, 252, 0.86);
+body[data-glass] .pill:not(.has-backdrop) {
+  background: var(--gd-glass-scrim);
 }
 .icon-btn.active,
 .cpu-stat.active,
@@ -593,3 +597,19 @@ body[data-density="standard"] #btnStart {
 .wx-alert svg { width: 12px; height: 12px; flex: 0 0 auto; }
 .wx-alert:hover { transform: scale(1.06); filter: brightness(1.08); }
 .wx-alert-count { font-variant-numeric: tabular-nums; }
+
+/* 三档液态玻璃强度：覆盖有真实背景图状态，拉大肉眼可见差异 */
+body[data-glass="subtle"] .pill-backdrop { filter: blur(9px) saturate(1.18); opacity: 0.58; }
+body[data-glass="subtle"] .glass-tint { opacity: 0.35; }
+body[data-glass="subtle"] .rim { opacity: 0.42; }
+body[data-glass="subtle"] .pill { background: rgba(20, 24, 32, 0.34); }
+body[data-glass="subtle"].on-light .pill { background: rgba(244, 247, 252, 0.38); }
+
+body[data-glass="standard"] .pill-backdrop { filter: blur(22px) saturate(1.65); opacity: 0.92; }
+body[data-glass="standard"] .glass-tint { opacity: 0.8; }
+body[data-glass="standard"] .rim { opacity: 0.82; }
+
+body[data-glass="vivid"] .pill-backdrop { filter: blur(36px) saturate(2.3) contrast(1.1); opacity: 1; }
+body[data-glass="vivid"] .glass-tint { background: rgba(12, 16, 26, 0.52); opacity: 1; }
+body[data-glass="vivid"].on-light .glass-tint { background: rgba(242, 247, 255, 0.62); opacity: 1; }
+body[data-glass="vivid"] .rim { opacity: 1; filter: brightness(1.3); }
