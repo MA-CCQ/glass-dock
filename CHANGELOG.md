@@ -1,5 +1,14 @@
 # 更新日志
 
+## 1.7.0 — 2026-12-21
+
+- **品牌更名为 DewDock**：更新应用显示名、设置页与右键菜单文案、导出配置默认文件名及新版安装包命名（`DewDock-${version}-...`）；保留 `%APPDATA%\glass-dock` 配置目录、计划任务与 GitHub 仓库兼容。
+- **手动白天 / 夜间 / 自动外观模式**：设置页、控制中心与全局搜索命令（`> 白天` / `> 夜间` / `> 自动`）支持实时切换 `auto` / `light` / `dark`。
+- **增强三档液态玻璃强度差异**：统一 `GLASS_TOKENS` 与 `renderer/tokens.css` 数值，并增强 `subtle` / `standard` / `vivid` 在真实壁纸背景下的模糊、饱和度与高光边区分度。
+- **Windhawk 助手（社区 mod 配色联动）**：在「设置 → 外观与交互」新增 Windhawk 检测卡片与推荐社区 mod 指引（`Windows 11 Start Menu Styler` / `Windows 11 File Explorer Styler` / `Translucent Windows`），支持一键复制与当前玻璃强度/外观模式同步的 `WindhawkBlur` 配色代码。
+
+**升级方式**　退出旧版后运行安装包，或替换便携版。已有配置会保留。
+
 ## 1.6.1 — 2026-12-20
 
 - **更新检查与下载兜底（`curl.exe`）**：当 Electron `net.fetch` 因代理/TLS/超时无法连接 GitHub 时，自动回退调用 Windows 自带 `curl.exe` 解析最新稳定标签与下载安装包（仍强制校验官方 `SHA256SUMS.txt`）；失败弹窗直接展示具体错误原因并提供「打开下载页」按钮。
