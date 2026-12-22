@@ -52,6 +52,20 @@
         <label id="displaySelectRow" hidden>选择显示器<select id="selectedDisplayId"></select></label>
         <label><span>任意屏全屏时自动避让<small>在副屏全屏看视频或玩游戏时自动隐藏两栏。</small></span><input type="checkbox" id="suppressOnAnyFullscreen"></label>
       </div>
+      <div class="section-head">
+        <h2>消息灵动岛提醒</h2>
+        <span id="notifyAppsCount" class="badge">1 个已启用</span>
+      </div>
+      <div class="group">
+        <div id="notifyAppsGrid" class="notify-grid"></div>
+        <div id="notifyCustomList"></div>
+        <div class="row notify-add-row">
+          <input type="text" id="notifyCustomExe" data-manual placeholder="进程名，如 Yuanbao.exe" autocomplete="off" spellcheck="false">
+          <input type="text" id="notifyCustomName" data-manual placeholder="显示名（可选）" autocomplete="off" spellcheck="false">
+          <button type="button" id="notifyCustomAdd" class="primary">添加</button>
+        </div>
+      </div>
+      <p>勾选后当对应应用在后台闪烁、发出通知或提示音时，顶栏下方会弹出灵动岛（不读取聊天记录）。全部关闭后将停止后台监听。</p>
     </section>
 
     <section id="appearance" hidden>

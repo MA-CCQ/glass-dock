@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>DewDock 更新</title>
+  <link rel="stylesheet" href="update-dialog.css">
+</head>
+<body>
+  <div class="shell" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+    <header class="hdr">
+      <div class="brand-ico" aria-hidden="true"></div>
+      <div class="hdr-text">
+        <h1 id="dlgTitle">DewDock 已准备就绪</h1>
+        <p id="dlgSubtitle" class="sub">稳定版 · 正在获取发布信息…</p>
+      </div>
+      <button id="btnClose" class="close-btn" type="button" title="关闭" aria-label="关闭">×</button>
+    </header>
+
+    <div class="ver-compare">
+      <div class="ver-card ver-current">
+        <span class="ver-label">当前版本</span>
+        <span id="curVer" class="ver-num">—</span>
+      </div>
+      <span class="ver-arrow" aria-hidden="true">→</span>
+      <div class="ver-card ver-next">
+        <span class="ver-label">新版本</span>
+        <span id="nextVer" class="ver-num">—</span>
+      </div>
+    </div>
+
+    <div class="meta-strip">
+      <span id="metaSize" class="meta-item" hidden>
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M3 12.5h10"/></svg>
+        <span id="metaSizeText"></span>
+      </span>
+      <span id="metaVerify" class="meta-item verify-pending">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13 3.6v4.1c0 3-2.1 5.3-5 6.5-2.9-1.2-5-3.5-5-6.5V3.6L8 1.8z"/><path d="M5.7 8.1 7.3 9.7 10.5 6.4"/></svg>
+        <span id="metaVerifyText">自动 SHA256 校验</span>
+      </span>
+      <span class="meta-item">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M2.2 8h11.6M8 2a8.2 8.2 0 0 1 0 12M8 2a8.2 8.2 0 0 0 0 12"/></svg>
+        <span>来自 GitHub</span>
+      </span>
+    </div>
+
+    <div id="filterBar" class="filter-bar" hidden>
+      <div id="filterChips" class="chips" role="group" aria-label="按更新类别筛选"></div>
+      <button id="btnToggleAll" class="toggle-all" type="button">展开所有</button>
+    </div>
+
+    <div id="notesScroll" class="notes-scroll">
+      <div id="notesLoading" class="notes-empty">正在读取版本更新日志…</div>
+      <div id="notesList" class="notes-list"></div>
+    </div>
+
+    <div id="progressWrap" class="progress-wrap" hidden>
+      <div class="progress-top">
+        <span id="progressText">准备下载…</span>
+        <button id="btnCancelDl" class="link-btn" type="button">取消</button>
+      </div>
+      <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+    </div>
+
+    <div id="errorBar" class="error-bar" hidden></div>
+
+    <footer class="ftr">
+      <div class="ftr-left">
+        <button id="btnGithub" class="link-btn" type="button">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4M13.2 2.8 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg>
+          <span>在 GitHub 上查看</span>
+        </button>
+        <button id="btnSkip" class="link-btn muted" type="button">跳过此版本</button>
+      </div>
+      <div class="ftr-right">
+        <button id="btnPrimary" class="btn primary" type="button">下载并更新</button>
+        <button id="btnLater" class="btn secondary" type="button">稍后</button>
+      </div>
+    </footer>
+  </div>
+  <script src="update-dialog.js"></script>
+</body>
+</html>

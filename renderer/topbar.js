@@ -176,10 +176,29 @@ function applyStatus(data) {
   const wxAlertCountEl = document.getElementById('wxAlertCount');
   if (wxAlertEl && data.wechatAlert) {
     const showWx = Boolean(data.wechatAlert.unread);
-    wxAlertEl.classList.toggle('hidden', !showWx);
-    if (wxAlertCountEl) {
-      const cnt = Number(data.wechatAlert.count) || 0;
-      wxAlertCountEl.textContent = cnt > 99 ? '99+' : String(Math.max(1, cnt));
+    const wasVisible = wxAlertEl.classList.contains('is-visible');
+    const cnt = Math.max(0, Number(data.wechatAlert.count) || 0);
+    const hasCount = showWx && cnt > 0;
+    const nextText = hasCount ? (cnt > 99 ? '99+' : String(cnt)) : '';
+    const countChanged = showWx && wxAlertCountEl && wxAlertCountEl.textContent !== nextText;
+    wxAlertEl.classList.toggle('is-visible', showWx);
+    wxAlertEl.classList.toggle('has-count', hasCount);
+    wxAlertEl.setAttribute('aria-hidden', showWx ? 'false' : 'true');
+    wxAlertEl.tabIndex = showWx ? 0 : -1;
+    const alertAppName = String(data.wechatAlert.appName || '').trim() || '微信';
+    const alertColor = typeof data.wechatAlert.color === 'string' && /^#[0-9a-f]{6}$/i.test(data.wechatAlert.color) ? data.wechatAlert.color : '#07c160';
+    wxAlertEl.style.setProperty('--wx-alert-color', alertColor);
+    wxAlertEl.title = `${alertAppName}有新消息（点击查看）`;
+    wxAlertEl.setAttribute('aria-label', `${alertAppName}新消息`);
+    if (wxAlertCountEl) wxAlertCountEl.textContent = nextText;
+    if (wasVisible && (countChanged || data.wechatAlert.bounce)) {
+      wxAlertEl.classList.remove('bump');
+      void wxAlertEl.offsetWidth;
+      wxAlertEl.classList.add('bump');
+    }
+    if (showWx !== wasVisible) {
+      setTimeout(syncLayoutAndRects, 80);
+      setTimeout(syncLayoutAndRects, 360);
     }
   }
   if (typeof data.nativeTaskbarHidden === 'boolean') {
@@ -260,7 +279,9 @@ if (window.topbar) {
   if (wxAlertBtn) {
     wxAlertBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      wxAlertBtn.classList.add('hidden');
+      wxAlertBtn.classList.remove('is-visible');
+      wxAlertBtn.setAttribute('aria-hidden', 'true');
+      wxAlertBtn.tabIndex = -1;
       window.topbar.action('openWechat');
     });
   }

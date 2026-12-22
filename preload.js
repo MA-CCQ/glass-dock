@@ -123,3 +123,11 @@ contextBridge.exposeInMainWorld('controlCenter', {
   onBackdropImage: (cb) => ipcRenderer.on('control-backdrop-image', (_e, url) => cb(url)),
   onAppearance: (cb) => ipcRenderer.on('appearance', (_e, a) => cb(a)),
 });
+
+contextBridge.exposeInMainWorld('wxIsland', {
+  click: (appId) => ipcRenderer.send('wx-island-click', appId),
+  hide: () => ipcRenderer.send('wx-island-hide'),
+  onShow: (cb) => ipcRenderer.on('wx-island-show', (_e, payload) => cb(payload)),
+  onBackdrop: (cb) => ipcRenderer.on('wx-island-backdrop', (_e, light) => cb(light)),
+  onAppearance: (cb) => ipcRenderer.on('appearance', (_e, a) => cb(a)),
+});

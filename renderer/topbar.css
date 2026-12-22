@@ -504,9 +504,15 @@ body.on-light .media-progress {
 }
 
 .cpu-stat {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  flex-shrink: 0;
   font-size: 12px;
   color: var(--fg-dim);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   padding: 0 2px;
 }
 
@@ -574,29 +580,70 @@ body[data-density="standard"] #btnStart {
 }
 /* 完整模式：全部展示 */
 
-/* === 微信新消息顶栏灵动岛气泡 === */
+/* === 微信新消息顶栏气泡（平滑展开/收起 + 轻弹反馈） === */
 .wx-alert {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
   height: 22px;
-  padding: 0 7px 0 6px;
-  margin-left: 2px;
+  max-width: 0;
+  padding: 0;
+  margin-left: 0;
   border: 0;
   border-radius: 999px;
-  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+  overflow: hidden;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wx-alert-color, #07c160) 76%, #fff) 0%, var(--wx-alert-color, #07c160) 100%);
   color: #fff;
   font-size: 11px;
   font-weight: 700;
   line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(22, 163, 74, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  transition: transform 0.14s ease, filter 0.14s ease;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.66) translateY(-1px);
+  transform-origin: center;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--wx-alert-color, #07c160) 44%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition:
+    max-width 0.26s cubic-bezier(0.4, 0, 1, 1),
+    padding 0.24s cubic-bezier(0.4, 0, 1, 1),
+    margin-left 0.24s cubic-bezier(0.4, 0, 1, 1),
+    opacity 0.16s ease-in,
+    transform 0.22s cubic-bezier(0.4, 0, 1, 1),
+    filter 0.14s ease;
 }
-.wx-alert.hidden { display: none !important; }
+.wx-alert.is-visible {
+  max-width: 24px;
+  padding: 0 5px;
+  margin-left: 2px;
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1) translateY(0);
+  transition:
+    max-width 0.34s cubic-bezier(0.34, 1.38, 0.64, 1),
+    padding 0.3s cubic-bezier(0.34, 1.38, 0.64, 1),
+    margin-left 0.3s cubic-bezier(0.34, 1.38, 0.64, 1),
+    opacity 0.22s ease-out,
+    transform 0.38s cubic-bezier(0.34, 1.42, 0.64, 1),
+    filter 0.14s ease;
+}
+.wx-alert.is-visible.has-count {
+  max-width: 64px;
+  padding: 0 7px 0 6px;
+}
+.wx-alert-count:empty { display: none; }
+.wx-alert.is-visible:hover { transform: scale(1.06); filter: brightness(1.08); }
+.wx-alert.is-visible:active { transform: scale(0.95); }
+.wx-alert.bump { animation: wxAlertBump 0.38s cubic-bezier(0.34, 1.5, 0.64, 1); }
 .wx-alert svg { width: 12px; height: 12px; flex: 0 0 auto; }
-.wx-alert:hover { transform: scale(1.06); filter: brightness(1.08); }
 .wx-alert-count { font-variant-numeric: tabular-nums; }
+@keyframes wxAlertBump {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.18); }
+  72% { transform: scale(0.95); }
+  100% { transform: scale(1); }
+}
 
 /* 三档液态玻璃强度：覆盖有真实背景图状态，拉大肉眼可见差异 */
 body[data-glass="subtle"] .pill-backdrop { filter: blur(9px) saturate(1.18); opacity: 0.58; }

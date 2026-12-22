@@ -170,6 +170,66 @@ function renderWindhawk(data) {
   }
 }
 
+function renderNotifyApps(data) {
+  const presets = Array.isArray(data.notifyAppPresets) ? data.notifyAppPresets : [];
+  const enabled = new Set(Array.isArray(data.notifyApps) ? data.notifyApps : []);
+  const customApps = Array.isArray(data.notifyCustomApps) ? data.notifyCustomApps : [];
+
+  const badge = byId('notifyAppsCount');
+  if (badge) {
+    const total = enabled.size + customApps.length;
+    badge.textContent = total > 0 ? `${total} 个已启用` : '已关闭';
+    badge.className = `badge ${total > 0 ? 'ok' : ''}`.trim();
+  }
+
+  const grid = byId('notifyAppsGrid');
+  if (grid) {
+    grid.replaceChildren(
+      ...presets.map((p) => {
+        const label = document.createElement('label');
+        label.className = 'notify-item';
+        label.title = (p.exes || []).join(' / ');
+        const nameWrap = element('span', '', 'notify-item-name');
+        const dot = document.createElement('span');
+        dot.className = 'notify-dot';
+        dot.style.background = p.color || '#3b82f6';
+        nameWrap.append(dot, document.createTextNode(p.name));
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = enabled.has(p.id);
+        chk.setAttribute('data-manual', '1');
+        chk.onchange = () => {
+          const next = new Set(Array.isArray(lastState && lastState.notifyApps) ? lastState.notifyApps : []);
+          if (chk.checked) next.add(p.id);
+          else next.delete(p.id);
+          change('notifyApps', Array.from(next));
+        };
+        label.append(nameWrap, chk);
+        return label;
+      })
+    );
+  }
+
+  const customList = byId('notifyCustomList');
+  if (customList) {
+    customList.replaceChildren(
+      ...customApps.map((item) => {
+        const row = element('div', '', 'row notify-custom-row');
+        const meta = element('span', '', 'notify-item-meta');
+        const dot = document.createElement('span');
+        dot.className = 'notify-dot';
+        dot.style.background = '#3b82f6';
+        meta.append(dot, document.createTextNode(item.name || item.exe), element('small', `(${item.exe})`));
+        const rm = element('button', '移除');
+        rm.type = 'button';
+        rm.onclick = () => change('removeNotifyCustomApp', item.exe);
+        row.append(meta, rm);
+        return row;
+      })
+    );
+  }
+}
+
 function render(data) {
   if (!data) return;
   lastState = data;
@@ -294,6 +354,7 @@ function render(data) {
     return row;
   }));
   document.querySelector('[data-action="focus"]').disabled = !data.canFocus;
+  renderNotifyApps(data);
   renderWindhawk(data);
 
   byId('shortcuts').replaceChildren(...data.shortcuts.map(shortcut => {
@@ -341,6 +402,7 @@ for (const tab of document.querySelectorAll('nav button')) {
   };
 }
 for (const control of controls) {
+  if (control.hasAttribute('data-manual')) continue;
   if (control.type === 'range') {
     control.oninput = () => {
       const valEl = byId(`${control.id}Val`);
@@ -398,6 +460,33 @@ if (whInstallBtn) {
       notice.textContent = '未能打开安装页面，请访问 https://windhawk.net/。';
     });
   };
+}
+const notifyAddBtn = byId('notifyCustomAdd');
+const notifyExeInput = byId('notifyCustomExe');
+const notifyNameInput = byId('notifyCustomName');
+function submitCustomNotifyApp() {
+  if (!notifyExeInput) return;
+  const exe = notifyExeInput.value.trim();
+  const name = notifyNameInput ? notifyNameInput.value.trim() : '';
+  if (!exe) {
+    notice.textContent = '请输入进程名，例如 Yuanbao.exe。';
+    notifyExeInput.focus();
+    return;
+  }
+  notifyExeInput.value = '';
+  if (notifyNameInput) notifyNameInput.value = '';
+  change('addNotifyCustomApp', { exe, name });
+}
+if (notifyAddBtn) notifyAddBtn.onclick = submitCustomNotifyApp;
+if (notifyExeInput) {
+  notifyExeInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); submitCustomNotifyApp(); }
+  });
+}
+if (notifyNameInput) {
+  notifyNameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); submitCustomNotifyApp(); }
+  });
 }
 document.addEventListener('keydown', event => {
   if (recordingKey) {

@@ -4,7 +4,7 @@ const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const win32 = require('./lib/win32-shell');
-const { createUpdateChecker, downloadReleaseInstaller } = require('./lib/updates');
+const { createUpdateChecker, downloadReleaseInstaller, fetchReleaseDetails } = require('./lib/updates');
 const { PICKER_PAD, resolveWindowGroup, computeWinPickerBounds } = require('./lib/window-picker');
 const { isShellUri, resolveRunningPin, migrateShellPins, windowMatchesShellPin } = require('./lib/shell-targets');
 const {
@@ -42,8 +42,294 @@ const {
 } = require('./lib/control-center');
 const { createClipboardHistory } = require('./lib/clipboard-history');
 const { computeWindowLayoutBounds } = require('./lib/window-layout');
-const { detectWechatNotification, isWechatIdentifier } = require('./lib/wechat-notify');
-let wechatAlertState = { unread: false, count: 0, trayHint: '' };
+const {
+  NOTIFY_APP_PRESETS,
+  DEFAULT_NOTIFY_APPS,
+  sanitizeNotifyApps,
+  sanitizeNotifyCustomApps,
+  getActiveNotifyTargets,
+  matchesTarget,
+  detectWechatNotification,
+  isWechatIdentifier,
+} = require('./lib/wechat-notify');
+let notifyAlertMap = new Map(); // appId -> per-app unread/pulse/toast state
+let notifyLastActiveAppId = 'wechat';
+let wechatToastProc = null;
+let wxIslandWin = null;
+let wxIslandFallbackTimer = null;
+
+function emptyAppAlertState() {
+  return {
+    unread: false,
+    count: 0,
+    pulseCount: 0,
+    pulseGuardUntil: 0,
+    hasExactSource: false,
+    trayHint: '',
+    toastCount: 0,
+    toastLatestId: 0,
+    readToastLatestId: 0,
+    toastTitle: '',
+    toastBody: '',
+    lastPid: 0,
+    updatedAt: 0,
+  };
+}
+
+function getAppAlertState(appId) {
+  const id = String(appId || 'wechat');
+  if (!notifyAlertMap.has(id)) notifyAlertMap.set(id, emptyAppAlertState());
+  return notifyAlertMap.get(id);
+}
+
+function buildNotifySummary(bounceAppId = '') {
+  const targets = getActiveNotifyTargets(config);
+  const activeApps = [];
+  let primary = null;
+  let primaryState = null;
+  for (const t of targets) {
+    const st = notifyAlertMap.get(t.id);
+    if (!st || !st.unread) continue;
+    const displayCount = (st.hasExactSource || st.trayHint) ? st.count : 0;
+    const entry = {
+      id: t.id,
+      name: t.name,
+      color: t.color,
+      exes: t.exes,
+      count: displayCount,
+      updatedAt: st.updatedAt || 0,
+    };
+    activeApps.push(entry);
+    if (!primary || t.id === bounceAppId || (!primaryState || (st.updatedAt || 0) >= (primaryState.updatedAt || 0))) {
+      if (primary && primary.id === bounceAppId && t.id !== bounceAppId) continue;
+      primary = entry;
+      primaryState = st;
+    }
+  }
+  const hasUnread = activeApps.length > 0 && !barsSnapshot;
+  return {
+    unread: hasUnread,
+    count: hasUnread && primary ? primary.count : 0,
+    bounce: Boolean(hasUnread && bounceAppId),
+    appId: primary ? primary.id : '',
+    appName: primary ? primary.name : '微信',
+    color: primary ? primary.color : '#07c160',
+    apps: hasUnread ? activeApps : [],
+  };
+}
+
+function pushNotifySummary(bounceAppId = '', islandOverride = null) {
+  const summary = buildNotifySummary(bounceAppId);
+  if (summary.unread && summary.appId) notifyLastActiveAppId = summary.appId;
+  if (alive(panelWin)) panelWin.webContents.send('wechat-alert', summary);
+  topbarStatus.wechatAlert = summary;
+  sendTopbarStatus();
+  if (summary.unread && bounceAppId) {
+    const target = getActiveNotifyTargets(config).find((t) => t.id === bounceAppId) || { id: summary.appId, name: summary.appName, color: summary.color };
+    const st = getAppAlertState(bounceAppId);
+    const displayCount = (st.hasExactSource || st.trayHint) ? st.count : 0;
+    showWxIsland({
+      appId: target.id,
+      appName: target.name,
+      color: target.color,
+      count: displayCount,
+      title: (islandOverride && islandOverride.title) || st.toastTitle || target.name,
+      body: (islandOverride && islandOverride.body) || st.toastBody || '收到新消息',
+    });
+  }
+}
+
+function writeNotifyAppsConfigFile() {
+  const targets = getActiveNotifyTargets(config);
+  const cfgPath = path.join(DATA_DIR, 'notify-apps.json');
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(cfgPath, JSON.stringify(targets.map((t) => ({
+      id: t.id,
+      name: t.name,
+      exes: t.exes,
+      titleTerms: t.titleTerms,
+      aumidTerms: t.aumidTerms,
+    }))), 'utf8');
+    return cfgPath;
+  } catch (e) {
+    log('writeNotifyAppsConfigFile failed', e && e.message);
+    return '';
+  }
+}
+
+function restartNotifyWatcher() {
+  stopWechatToastWatcher();
+  writeNotifyAppsConfigFile();
+  const activeIds = new Set(getActiveNotifyTargets(config).map((t) => t.id));
+  for (const id of Array.from(notifyAlertMap.keys())) {
+    if (!activeIds.has(id)) notifyAlertMap.delete(id);
+  }
+  pushNotifySummary('');
+  if (topbarEnabled() && activeIds.size > 0) {
+    startWechatToastWatcher();
+  }
+}
+
+function positionWxIsland() {
+  if (!alive(wxIslandWin)) return;
+  const W = 390;
+  const H = 88;
+  if (alive(topbarWin)) {
+    const tb = topbarWin.getBounds();
+    const x = Math.round(tb.x + (tb.width - W) / 2);
+    // 顶部栏胶囊上沿 +6、高度 36（底边在 tb.y + 42），此处贴近顶栏下沿留 6px 视觉间隙（含 CSS 4px padding-top）
+    const y = Math.round(tb.y + 44);
+    wxIslandWin.setBounds({ x, y, width: W, height: H }, false);
+    return;
+  }
+  const wa = activeDisplay().workArea;
+  wxIslandWin.setBounds({ x: Math.round(wa.x + (wa.width - W) / 2), y: Math.round(wa.y + 44), width: W, height: H }, false);
+}
+
+function createWxIslandWindow() {
+  if (alive(wxIslandWin)) return wxIslandWin;
+  wxIslandWin = new BrowserWindow({
+    width: 390,
+    height: 88,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    focusable: false,
+    hasShadow: false,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  wxIslandWin.setAlwaysOnTop(true, 'screen-saver');
+  wxIslandWin.loadFile(path.join(__dirname, 'renderer', 'wx-island.html'));
+  wxIslandWin.on('closed', () => { wxIslandWin = null; });
+  return wxIslandWin;
+}
+
+function showWxIsland(payload = {}) {
+  if (IS_SELFTEST || barsSnapshot) return;
+  const win = createWxIslandWindow();
+  if (!alive(win)) return;
+  positionWxIsland();
+  const send = () => {
+    if (!alive(win)) return;
+    try {
+      win.webContents.send('appearance', getAppearanceConfig(config));
+      win.webContents.send('wx-island-backdrop', resolveThemeLight(topbarLight));
+      win.webContents.send('wx-island-show', {
+        appId: payload.appId || 'wechat',
+        appName: payload.appName || '微信',
+        color: payload.color || '#07c160',
+        count: Math.max(0, Number(payload.count) || 0),
+        title: payload.title || payload.appName || '微信',
+        body: payload.body || '收到新消息',
+        durationMs: 2800,
+      });
+      win.showInactive();
+      if (wxIslandFallbackTimer) clearTimeout(wxIslandFallbackTimer);
+      wxIslandFallbackTimer = setTimeout(() => {
+        if (alive(wxIslandWin)) wxIslandWin.hide();
+      }, 3900);
+    } catch (e) {
+      log('showWxIsland error', e && e.message);
+    }
+  };
+  if (win.webContents.isLoading()) {
+    win.webContents.once('did-finish-load', send);
+  } else {
+    send();
+  }
+}
+
+function clearWechatAlertState(hideIsland = true, appId = '') {
+  if (hideIsland) {
+    if (wxIslandFallbackTimer) {
+      clearTimeout(wxIslandFallbackTimer);
+      wxIslandFallbackTimer = null;
+    }
+    if (alive(wxIslandWin)) wxIslandWin.hide();
+  }
+  const ids = appId ? [appId] : Array.from(notifyAlertMap.keys());
+  for (const id of ids) {
+    const prev = getAppAlertState(id);
+    notifyAlertMap.set(id, {
+      ...prev,
+      unread: false,
+      count: 0,
+      pulseCount: 0,
+      pulseGuardUntil: 0,
+      hasExactSource: false,
+      trayHint: '',
+      readToastLatestId: Math.max(prev.readToastLatestId, prev.toastLatestId),
+    });
+  }
+  pushNotifySummary('');
+}
+
+function wakeWechatFromAlert(preferredAppId = '') {
+  const targets = getActiveNotifyTargets(config);
+  const summary = buildNotifySummary('');
+  const targetId = preferredAppId || summary.appId || notifyLastActiveAppId || 'wechat';
+  const target = targets.find((t) => t.id === targetId) || targets[0] || {
+    id: 'wechat',
+    name: '微信',
+    exes: ['Weixin.exe', 'WeChat.exe'],
+    titleTerms: ['微信', 'WeChat', 'Weixin'],
+  };
+  const st = getAppAlertState(target.id);
+  const lastPid = st.lastPid || 0;
+  clearWechatAlertState(true, target.id);
+  const isWx = target.id === 'wechat';
+  const matchedWin = (runningWindows || []).find((w) => matchesTarget(target, w));
+  if (matchedWin) {
+    if (matchedWin.minimized && isWx && win32.wakeWeChatFromTray(matchedWin.pid)) {
+      setTimeout(pollShellState, 220);
+    } else {
+      win32.focusOrToggleWindow(matchedWin.id, true, false);
+    }
+    return;
+  }
+  if (lastPid) {
+    if (isWx && win32.wakeWeChatFromTray(lastPid)) {
+      setTimeout(pollShellState, 220);
+      return;
+    }
+    if (!isWx && win32.focusProcessWindow(lastPid, '', true)) {
+      setTimeout(pollShellState, 220);
+      return;
+    }
+  }
+  const matchedPin = (config.pins || []).find((p) => p && matchesTarget(target, { name: p.name, exeName: p.fileName }));
+  if (matchedPin && matchedPin.path) {
+    openOrWakePath(matchedPin.path);
+    return;
+  }
+  const baseKey = String((target.exes && target.exes[0]) || 'weixin').replace(/\.exe$/i, '').toLowerCase();
+  win32.focusProcessWindow(0, baseKey, true);
+}
+
+if (ipcMain && typeof ipcMain.on === 'function') {
+  ipcMain.on('wx-island-hide', () => {
+    if (wxIslandFallbackTimer) {
+      clearTimeout(wxIslandFallbackTimer);
+      wxIslandFallbackTimer = null;
+    }
+    if (alive(wxIslandWin)) wxIslandWin.hide();
+  });
+
+  ipcMain.on('wx-island-click', (_e, appId) => {
+    wakeWechatFromAlert(typeof appId === 'string' ? appId : '');
+  });
+}
 const clipboardHistory = createClipboardHistory({ maxItems: 20 });
 let lastClipboardText = '';
 function sampleClipboardText() {
@@ -124,6 +410,8 @@ const DEFAULT_CONFIG = {
     { id: 'taskbar', visible: true },
   ],
   onboardingDone: false,
+  notifyApps: [...DEFAULT_NOTIFY_APPS], // 灵动岛消息提醒预设应用列表（默认仅微信）
+  notifyCustomApps: [], // 自定义消息提醒进程列表 [{ exe, name }]
   windhawkStyleEnabled: false, // 系统样式总开关，默认关闭
   windhawkStartMenu: true, // 系统样式目标：开始菜单
   windhawkExplorer: true, // 系统样式目标：文件资源管理器
@@ -153,6 +441,7 @@ const updates = createUpdateChecker({
   remember: tag => { config.lastUpdatePrompt = tag; saveConfig(); },
   onUpdateFound: tag => { latestUpdateTag = tag || ''; notifySettings(); },
   download: tag => startInAppUpdateDownload(tag),
+  showUpdateDialog: (tag, opts) => openUpdateDialog(tag, opts),
   isPortable: () => Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
 });
 // 调试日志（仅 --selftest / --trace-log 时写入）
@@ -696,19 +985,45 @@ async function pollShellState() {
       if (winPickerVisible) syncWinPickerLive();
       refreshDockBackdrop();
     }
-    const wx = detectWechatNotification({
-      windows: enriched,
-      trayItems: Array.isArray(trayItems) ? trayItems : [],
-      prevCount: wechatAlertState.count,
-      prevUnread: wechatAlertState.unread,
-      prevTrayHint: wechatAlertState.trayHint,
-    });
-    if (wx.changed || wx.shouldBounce) {
-      wechatAlertState = { unread: wx.unread, count: wx.count, trayHint: wx.trayHint };
-      const alertPayload = { unread: wx.unread && !barsSnapshot, count: wx.count, bounce: wx.shouldBounce && !barsSnapshot };
-      if (alive(panelWin)) panelWin.webContents.send('wechat-alert', alertPayload);
-      topbarStatus.wechatAlert = { unread: wx.unread && !barsSnapshot, count: wx.count };
-      sendTopbarStatus();
+    const targets = getActiveNotifyTargets(config);
+    const safeTray = Array.isArray(trayItems) ? trayItems : [];
+    const nowTs = Date.now();
+    let anyChanged = false;
+    let bounceAppId = '';
+    for (const target of targets) {
+      const prev = getAppAlertState(target.id);
+      const inPulseGuard = nowTs < (prev.pulseGuardUntil || 0);
+      const res = detectWechatNotification({
+        windows: inPulseGuard ? [] : enriched,
+        trayItems: safeTray,
+        prevCount: prev.count,
+        prevUnread: prev.unread,
+        prevTrayHint: prev.trayHint,
+        toastCount: prev.toastCount,
+        toastLatestId: prev.toastLatestId,
+        prevToastLatestId: prev.toastLatestId,
+        readToastLatestId: prev.readToastLatestId,
+        pulseCount: prev.pulseCount,
+        target,
+      });
+      if (res.changed || res.shouldBounce || res.readToastLatestId !== prev.readToastLatestId) {
+        const hasExact = res.unread && Boolean(prev.hasExactSource || res.trayHint);
+        notifyAlertMap.set(target.id, {
+          ...prev,
+          unread: res.unread,
+          count: res.count,
+          pulseCount: res.unread ? prev.pulseCount : 0,
+          hasExactSource: res.unread ? prev.hasExactSource : false,
+          trayHint: res.trayHint,
+          readToastLatestId: res.readToastLatestId,
+          updatedAt: res.unread ? (res.shouldBounce ? nowTs : (prev.updatedAt || nowTs)) : 0,
+        });
+        anyChanged = true;
+        if (res.shouldBounce && !bounceAppId) bounceAppId = target.id;
+      }
+    }
+    if (anyChanged) {
+      pushNotifySummary(bounceAppId);
     }
   } catch (e) {
     log('listRunningWindows error', e.message);
@@ -948,6 +1263,147 @@ function startMediaWatcher() {
   }
 }
 
+let wechatWatcherStopping = false;
+let wechatWatcherRetryTimer = null;
+let wechatWatcherRetryCount = 0;
+
+function startWechatToastWatcher() {
+  if (IS_SELFTEST || wechatToastProc) return;
+  const targets = getActiveNotifyTargets(config);
+  if (!targets.length) return;
+  const script = path.join(__dirname, 'lib', 'wechat-toast-watcher.ps1');
+  if (!fs.existsSync(script)) return;
+  const isDefaultOnlyWechat = targets.length === 1 && targets[0].id === 'wechat';
+  const cfgPath = path.join(DATA_DIR, 'notify-apps.json');
+  const useCfgPath = !isDefaultOnlyWechat
+    ? writeNotifyAppsConfigFile()
+    : (fs.existsSync(cfgPath) ? cfgPath : '');
+  wechatWatcherStopping = false;
+  clearTimeout(wechatWatcherRetryTimer);
+  wechatWatcherRetryTimer = null;
+  try {
+    const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script];
+    if (useCfgPath) args.push('-AppsConfig', useCfgPath);
+    wechatToastProc = spawn('powershell.exe', args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const watcher = wechatToastProc;
+    let buf = '';
+    const scheduleRetry = () => {
+      if (wechatWatcherStopping || IS_SELFTEST || !topbarEnabled() || !getActiveNotifyTargets(config).length) return;
+      const delay = Math.min(30000, 2000 * Math.pow(2, Math.min(wechatWatcherRetryCount, 4)));
+      wechatWatcherRetryCount += 1;
+      clearTimeout(wechatWatcherRetryTimer);
+      wechatWatcherRetryTimer = setTimeout(() => {
+        wechatWatcherRetryTimer = null;
+        if (!wechatWatcherStopping && !wechatToastProc) startWechatToastWatcher();
+      }, delay);
+    };
+    watcher.on('error', () => {
+      if (wechatToastProc === watcher) wechatToastProc = null;
+      scheduleRetry();
+    });
+    watcher.on('exit', () => {
+      if (wechatToastProc === watcher) wechatToastProc = null;
+      scheduleRetry();
+    });
+    watcher.stdout.setEncoding('utf8');
+    watcher.stdout.on('data', (chunk) => {
+      if (wechatToastProc !== watcher) return;
+      buf += chunk;
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() || '';
+      for (const line of lines) {
+        const s = line.trim();
+        if (!s || !s.startsWith('{')) continue;
+        try {
+          const data = JSON.parse(s);
+          if (data.error) continue;
+          if (data.status === 'ready') {
+            wechatWatcherRetryCount = 0;
+            log('wechat-watcher ready', data);
+            continue;
+          }
+          const appId = typeof data.appId === 'string' && data.appId ? data.appId : 'wechat';
+          const activeTargets = getActiveNotifyTargets(config);
+          const target = activeTargets.find((t) => t.id === appId);
+          if (!target) continue;
+          const prev = getAppAlertState(appId);
+          if (data.event === 'activated') {
+            if (prev.unread || prev.count > 0 || alive(wxIslandWin)) {
+              clearWechatAlertState(true, appId);
+            }
+            continue;
+          }
+          const isPulse = data.source === 'flash' || data.source === 'audio';
+          const lastPid = Number(data.pid) > 0 ? Number(data.pid) : (prev.lastPid || 0);
+          let toastCount = prev.toastCount;
+          let toastLatestId = prev.toastLatestId;
+          const prevToastLatestId = prev.toastLatestId;
+          let pulseCount = prev.pulseCount || 0;
+          const toastTitle = typeof data.title === 'string' && data.title ? data.title : target.name;
+          let toastBody = '收到新消息';
+          let hasExactSource = prev.hasExactSource;
+          let pulseGuardUntil = prev.pulseGuardUntil || 0;
+          if (isPulse) {
+            // HSHELL_FLASH only signals attention, never an exact unread count; avoid misleading numbers.
+            pulseCount = Math.max(prev.count, pulseCount) + 1;
+            pulseGuardUntil = Date.now() + 900;
+            hasExactSource = false;
+          } else {
+            toastCount = Math.max(0, Number(data.count) || 0);
+            toastLatestId = Math.max(0, Number(data.latestId) || 0);
+            toastBody = typeof data.body === 'string' && data.body ? data.body : '收到新消息';
+            hasExactSource = toastCount > 0;
+          }
+          const res = detectWechatNotification({
+            // ShellHook already checked live GetForegroundWindow(); avoid stale runningWindows swallowing real alerts.
+            windows: isPulse ? [] : runningWindows,
+            trayItems: Array.isArray(trayItems) ? trayItems : [],
+            prevCount: prev.count,
+            prevUnread: prev.unread,
+            prevTrayHint: prev.trayHint,
+            toastCount,
+            toastLatestId,
+            prevToastLatestId,
+            readToastLatestId: prev.readToastLatestId,
+            pulseCount,
+            hasNewPulse: isPulse,
+            target,
+          });
+          notifyAlertMap.set(appId, {
+            ...prev,
+            unread: res.unread,
+            count: res.count,
+            pulseCount: res.unread ? pulseCount : 0,
+            pulseGuardUntil,
+            hasExactSource: res.unread ? hasExactSource : false,
+            trayHint: res.trayHint,
+            toastCount,
+            toastLatestId,
+            readToastLatestId: res.readToastLatestId,
+            toastTitle,
+            toastBody,
+            lastPid,
+            updatedAt: Date.now(),
+          });
+          pushNotifySummary(res.shouldBounce ? appId : '', { title: toastTitle, body: toastBody });
+        } catch {}
+      }
+    });
+  } catch (e) {
+    log('startWechatToastWatcher failed', e.message);
+  }
+}
+
+function stopWechatToastWatcher() {
+  wechatWatcherStopping = true;
+  clearTimeout(wechatWatcherRetryTimer);
+  wechatWatcherRetryTimer = null;
+  wechatWatcherRetryCount = 0;
+  if (!wechatToastProc) return;
+  try { wechatToastProc.kill(); } catch {}
+  wechatToastProc = null;
+}
+
 function stopMediaWatcher() {
   mediaStopping = true;
   clearTimeout(mediaRetryTimer);
@@ -1087,10 +1543,12 @@ function syncTopbarVisibility() {
   if (enabled) {
     refreshTopbarStatus(true);
     startMediaWatcher();
+  startWechatToastWatcher();
     setTimeout(captureTopbarBackdrop, 100);
   } else {
     hideTrayPopup();
     stopMediaWatcher();
+  stopWechatToastWatcher();
     mediaGraceUntil = 0;
     mediaState = { playing: false, title: '', artist: '' };
   }
@@ -1661,6 +2119,7 @@ function applyThemeModeToAll() {
   if (alive(controlWin)) controlWin.webContents.send('control-backdrop', resolveThemeLight(controlLight || topbarLight));
   if (alive(calendarWin)) calendarWin.webContents.send('calendar-backdrop', resolveThemeLight(calendarLight || topbarLight));
   if (alive(searchWin)) searchWin.webContents.send('search-backdrop', resolveThemeLight(searchLight || topbarLight));
+  if (alive(wxIslandWin)) wxIslandWin.webContents.send('wx-island-backdrop', resolveThemeLight(topbarLight));
 }
 
 function sendAppearance(win) {
@@ -3508,6 +3967,9 @@ function settingsState() {
     accentColor: appCfg.accentColor,
     topbarDensity: appCfg.topbarDensity,
     controlTiles: appCfg.controlTiles,
+    notifyApps: sanitizeNotifyApps(config.notifyApps),
+    notifyCustomApps: sanitizeNotifyCustomApps(config.notifyCustomApps),
+    notifyAppPresets: NOTIFY_APP_PRESETS.map((p) => ({ id: p.id, name: p.name, color: p.color, exes: p.exes })),
     hotZoneWidth: appCfg.hotZoneWidth,
     dwellMs: appCfg.dwellMs,
     windhawkStyleEnabled: !!config.windhawkStyleEnabled,
@@ -3591,11 +4053,179 @@ function openOnboarding(force = false) {
 }
 
 let updateAbortController = null;
+let updateDialogWin = null;
+let updateDialogState = {
+  tag: '',
+  currentVersion: '',
+  phase: 'available', // available | downloading | ready | error | portable
+  loadingNotes: false,
+  releases: [],
+  assetSize: 0,
+  progress: null,
+  error: '',
+  installerPath: '',
+};
+let updateNotesFetchTag = '';
+
+function notifyUpdateDialog() {
+  if (alive(updateDialogWin)) {
+    updateDialogWin.webContents.send('update-dialog-state', updateDialogState);
+  }
+}
+
+function createUpdateDialogWindow() {
+  if (alive(updateDialogWin)) return updateDialogWin;
+  const win = updateDialogWin = new BrowserWindow({
+    width: 636,
+    height: 626,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    center: true,
+    hasShadow: false,
+    show: false,
+    title: 'DewDock 更新',
+    webPreferences: {
+      preload: path.join(__dirname, 'renderer', 'update-dialog-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.setMenu(null);
+  win.once('ready-to-show', () => {
+    if (alive(win)) {
+      win.show();
+      win.focus();
+    }
+  });
+  win.webContents.once('did-finish-load', () => notifyUpdateDialog());
+  win.on('closed', () => {
+    if (updateDialogWin === win) updateDialogWin = null;
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'update-dialog.html'));
+  return win;
+}
+
+async function openUpdateDialog(tag, { portable = false, autoDownload = false } = {}) {
+  const targetTag = String(tag || latestUpdateTag || '').trim();
+  if (!targetTag) return;
+  const isSameReady = updateDialogState.tag === targetTag && updateDialogState.phase === 'ready' && updateDialogState.installerPath;
+  const isSameDownloading = updateDialogState.tag === targetTag && updateDownloading;
+  updateDialogState = {
+    ...updateDialogState,
+    tag: targetTag,
+    currentVersion: app.getVersion(),
+    phase: portable ? 'portable' : (isSameReady ? 'ready' : (isSameDownloading ? 'downloading' : 'available')),
+    loadingNotes: updateNotesFetchTag !== targetTag || !updateDialogState.releases.length,
+    releases: updateDialogState.tag === targetTag ? updateDialogState.releases : [],
+    error: isSameReady || isSameDownloading ? updateDialogState.error : '',
+    progress: isSameDownloading ? updateProgress : null,
+    installerPath: isSameReady ? updateDialogState.installerPath : '',
+  };
+  const win = createUpdateDialogWindow();
+  if (alive(win)) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+  notifyUpdateDialog();
+
+  if (updateNotesFetchTag !== targetTag || !updateDialogState.releases.length) {
+    updateNotesFetchTag = targetTag;
+    fetchReleaseDetails({
+      fetch: (...args) => net.fetch(...args),
+      tag: targetTag,
+      currentVersion: app.getVersion(),
+      enableCurlFallback: true,
+    }).then((releases) => {
+      if (updateDialogState.tag !== targetTag) return;
+      const latestAssetSize = releases[0] && releases[0].assetSize ? releases[0].assetSize : 0;
+      updateDialogState = {
+        ...updateDialogState,
+        loadingNotes: false,
+        releases: Array.isArray(releases) ? releases : [],
+        assetSize: latestAssetSize,
+      };
+      notifyUpdateDialog();
+    }).catch(() => {
+      if (updateDialogState.tag !== targetTag) return;
+      updateDialogState = { ...updateDialogState, loadingNotes: false };
+      notifyUpdateDialog();
+    });
+  }
+
+  if (autoDownload && !portable && !isSameReady && !isSameDownloading) {
+    startInAppUpdateDownload(targetTag);
+  }
+}
+
+async function launchDownloadedInstaller(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) {
+    updateDialogState = {
+      ...updateDialogState,
+      phase: 'error',
+      error: '找不到已下载的安装包文件，请重试下载。',
+    };
+    notifyUpdateDialog();
+    return;
+  }
+  const openErr = await shell.openPath(filePath);
+  if (openErr) {
+    settingsLastNotice = `启动安装程序失败：${openErr}，请从文件夹手动运行。`;
+    notifySettings();
+    updateDialogState = {
+      ...updateDialogState,
+      phase: 'error',
+      error: `启动安装程序失败：${openErr}`,
+    };
+    notifyUpdateDialog();
+    shell.showItemInFolder(filePath);
+  } else {
+    if (alive(updateDialogWin)) updateDialogWin.close();
+    // 先优雅退出当前实例以释放文件占用并恢复原生任务栏
+    setTimeout(() => app.quit(), 400);
+  }
+}
+
+if (ipcMain && typeof ipcMain.handle === 'function') {
+  ipcMain.handle('update-dialog-get-state', (e) => (isFromWin(e, updateDialogWin) ? updateDialogState : null));
+  ipcMain.on('update-dialog-action', (e, payload) => {
+    if (!isFromWin(e, updateDialogWin) || !payload || typeof payload !== 'object') return;
+    const { name } = payload;
+    const tag = updateDialogState.tag || latestUpdateTag;
+    if (name === 'later') {
+      if (alive(updateDialogWin)) updateDialogWin.close();
+    } else if (name === 'skip') {
+      if (tag) {
+        config.lastUpdatePrompt = tag;
+        saveConfig();
+      }
+      if (alive(updateDialogWin)) updateDialogWin.close();
+    } else if (name === 'openGithub') {
+      const url = tag
+        ? `https://github.com/MA-CCQ/glass-dock/releases/tag/${tag}`
+        : 'https://github.com/MA-CCQ/glass-dock/releases/latest';
+      shell.openExternal(url);
+    } else if (name === 'cancelDownload') {
+      if (updateAbortController) {
+        try { updateAbortController.abort(); } catch {}
+      }
+    } else if (name === 'download') {
+      startInAppUpdateDownload(tag);
+    } else if (name === 'install') {
+      launchDownloadedInstaller(updateDialogState.installerPath);
+    }
+  });
+}
+
 async function startInAppUpdateDownload(tag = latestUpdateTag) {
   const targetTag = String(tag || latestUpdateTag || '').trim();
   if (!targetTag || updateDownloading) return;
   if (process.env.PORTABLE_EXECUTABLE_FILE) {
-    shell.openExternal(`https://github.com/MA-CCQ/glass-dock/releases/tag/${targetTag}`);
+    openUpdateDialog(targetTag, { portable: true });
     settingsLastNotice = `便携版请从 GitHub 下载 ${targetTag} 便携程序并替换当前文件。`;
     notifySettings();
     return;
@@ -3603,8 +4233,21 @@ async function startInAppUpdateDownload(tag = latestUpdateTag) {
   updateDownloading = true;
   updateAbortController = new AbortController();
   let lastNotifyAt = 0;
+  let lastSpeedBytes = 0;
+  let lastSpeedAt = Date.now();
+  let speedText = '';
   updateProgress = { percent: 0, text: `正在校验并下载 ${targetTag}…` };
+  updateDialogState = {
+    ...updateDialogState,
+    tag: targetTag,
+    currentVersion: app.getVersion(),
+    phase: 'downloading',
+    error: '',
+    progress: updateProgress,
+    installerPath: '',
+  };
   notifySettings();
+  notifyUpdateDialog();
   try {
     const destDir = path.join(app.getPath('temp'), 'glass-dock-updates');
     const res = await downloadReleaseInstaller({
@@ -3616,50 +4259,60 @@ async function startInAppUpdateDownload(tag = latestUpdateTag) {
       onProgress: ({ percent, received, total }) => {
         const now = Date.now();
         if (percent < 100 && now - lastNotifyAt < 200) return;
+        const dt = (now - lastSpeedAt) / 1000;
+        if (dt >= 0.4) {
+          const bps = Math.max(0, (received - lastSpeedBytes) / dt);
+          speedText = bps >= 1024 * 1024 ? `${(bps / 1024 / 1024).toFixed(1)} MB/s` : `${Math.round(bps / 1024)} KB/s`;
+          lastSpeedBytes = received;
+          lastSpeedAt = now;
+        }
         lastNotifyAt = now;
         const mb = (b) => (b / 1024 / 1024).toFixed(1);
         const text = total > 0
-          ? `正在下载 ${targetTag}：${percent}% (${mb(received)} / ${mb(total)} MB)`
-          : `正在下载 ${targetTag}：${mb(received)} MB`;
+          ? `正在下载 ${percent}% · ${mb(received)} / ${mb(total)} MB${speedText ? ` · ${speedText}` : ''}`
+          : `已下载 ${mb(received)} MB${speedText ? ` · ${speedText}` : ''}`;
         updateProgress = { percent, text };
+        updateDialogState = { ...updateDialogState, progress: updateProgress };
         notifySettings();
+        notifyUpdateDialog();
       },
     });
     updateDownloading = false;
     updateAbortController = null;
     updateProgress = { percent: 100, text: `${targetTag} 下载完成（SHA256 校验通过）` };
+    updateDialogState = {
+      ...updateDialogState,
+      phase: 'ready',
+      progress: updateProgress,
+      installerPath: res.filePath,
+      error: '',
+    };
     notifySettings();
-    const ask = await dialog.showMessageBox({
-      type: 'info',
-      title: 'DewDock · 更新已就绪',
-      message: `DewDock ${targetTag} 安装包已通过 SHA256 校验`,
-      detail: `文件位置：${res.filePath}\n点击“立即安装”将启动安装向导并自动退出当前 DewDock，避免文件被占用。`,
-      buttons: ['立即安装', '打开所在文件夹', '稍后'],
-      defaultId: 0,
-      cancelId: 2,
-    });
-    if (ask.response === 0) {
-      const openErr = await shell.openPath(res.filePath);
-      if (openErr) {
-        settingsLastNotice = `启动安装程序失败：${openErr}，请从文件夹手动运行。`;
-        notifySettings();
-        shell.showItemInFolder(res.filePath);
-      } else {
-        // 先优雅退出当前实例以释放文件占用并恢复原生任务栏
-        setTimeout(() => app.quit(), 400);
-      }
-    } else if (ask.response === 1) {
-      shell.showItemInFolder(res.filePath);
+    if (alive(updateDialogWin)) {
+      notifyUpdateDialog();
+      updateDialogWin.show();
+      updateDialogWin.focus();
+    } else {
+      await openUpdateDialog(targetTag);
     }
   } catch (err) {
+    const aborted = updateAbortController && updateAbortController.signal && updateAbortController.signal.aborted;
     updateDownloading = false;
     updateAbortController = null;
     updateProgress = null;
     const msg = err && err.message ? err.message : '网络异常';
-    settingsLastNotice = /SHA256/i.test(msg)
-      ? `安装包安全校验未通过（${msg}），已中止下载，请前往 GitHub 核对。`
-      : `应用内下载失败：${msg}，可点击“检查更新”前往 GitHub 下载。`;
+    if (aborted || /abort/i.test(msg)) {
+      updateDialogState = { ...updateDialogState, phase: 'available', progress: null, error: '' };
+      settingsLastNotice = '已取消下载。';
+    } else {
+      const errText = /SHA256/i.test(msg)
+        ? `安装包安全校验未通过（${msg}），已中止下载，请前往 GitHub 核对。`
+        : `应用内下载失败：${msg}，可重试或前往 GitHub 下载。`;
+      updateDialogState = { ...updateDialogState, phase: 'error', progress: null, error: errText };
+      settingsLastNotice = errText;
+    }
     notifySettings();
+    notifyUpdateDialog();
   }
 }
 
@@ -3808,14 +4461,17 @@ function changeSetting(key, value) {
               topbarSuppressed = false;
               if (alive(topbarWin)) topbarWin.showInactive();
               startMediaWatcher();
+  startWechatToastWatcher();
             } else {
               stopMediaWatcher();
+  stopWechatToastWatcher();
               if (alive(topbarWin)) topbarWin.hide();
             }
           }
           applyTopbarLayerNow();
           syncWorkArea();
           registerBarShortcuts();
+          restartNotifyWatcher();
           pushAppearance();
           relayoutHandle();
           if (config.dockAlwaysVisible && !visible && !dockSuppressed) showPanel(false);
@@ -3833,7 +4489,12 @@ function changeSetting(key, value) {
       if (typeof openOnboarding === 'function') openOnboarding(true);
       return;
     case 'downloadUpdate':
-      if (typeof startInAppUpdateDownload === 'function') startInAppUpdateDownload();
+      if (typeof openUpdateDialog === 'function') {
+        openUpdateDialog(latestUpdateTag, {
+          portable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
+          autoDownload: !process.env.PORTABLE_EXECUTABLE_FILE,
+        });
+      }
       return;
     case 'reserveTopWorkArea': case 'dockAlwaysVisible': case 'focusPeek':
     case 'preferNativeTray': case 'checkUpdates': case 'includePublicDesktop':
@@ -3843,6 +4504,33 @@ function changeSetting(key, value) {
       if (key === 'includePublicDesktop') refresh();
       if (key === 'dockAlwaysVisible' && value && !visible && !dockSuppressed) showPanel(false);
       break;
+    case 'notifyApps':
+      config.notifyApps = sanitizeNotifyApps(value);
+      saveConfig();
+      restartNotifyWatcher();
+      return;
+    case 'addNotifyCustomApp': {
+      const next = sanitizeNotifyCustomApps([...(Array.isArray(config.notifyCustomApps) ? config.notifyCustomApps : []), value]);
+      if (next.length === sanitizeNotifyCustomApps(config.notifyCustomApps).length) {
+        settingsLastNotice = '请输入有效的程序名（例如 MyApp.exe），且不要重复添加。';
+        notifySettings();
+        return;
+      }
+      config.notifyCustomApps = next;
+      saveConfig();
+      restartNotifyWatcher();
+      settingsLastNotice = '已添加自定义提醒应用。';
+      return;
+    }
+    case 'removeNotifyCustomApp': {
+      const targetExe = String(value || '').trim().toLowerCase();
+      config.notifyCustomApps = sanitizeNotifyCustomApps(
+        (Array.isArray(config.notifyCustomApps) ? config.notifyCustomApps : []).filter((it) => String(it.exe || '').toLowerCase() !== targetExe)
+      );
+      saveConfig();
+      restartNotifyWatcher();
+      return;
+    }
     case 'windhawkStyleEnabled': {
       if (typeof value !== 'boolean') return;
       if (value) {
@@ -4269,19 +4957,7 @@ ipcMain.on('topbar-action', (_e, name) => {
     return;
   }
   if (name === 'openWechat') {
-    wechatAlertState = { unread: false, count: 0, trayHint: '' };
-    if (alive(panelWin)) panelWin.webContents.send('wechat-alert', { unread: false, count: 0, bounce: false });
-    topbarStatus.wechatAlert = { unread: false, count: 0 };
-    sendTopbarStatus();
-    const wxWin = (runningWindows || []).find((w) => isWechatIdentifier(w.exeKey) || isWechatIdentifier(w.name));
-    if (wxWin) {
-      if (wxWin.minimized && win32.wakeWeChatFromTray(wxWin.pid)) setTimeout(pollShellState, 220);
-      else win32.focusOrToggleWindow(wxWin.id, true);
-    } else {
-      const wxPin = (config.pins || []).find((p) => p && isWechatIdentifier(p.name));
-      if (wxPin && wxPin.path) openOrWakePath(wxPin.path);
-      else win32.focusProcessWindow(0, 'weixin', true);
-    }
+    wakeWechatFromAlert();
     return;
   }
   if (name === 'mediaPlayPause') {
@@ -4555,6 +5231,7 @@ ipcMain.on('search-execute', (e, item) => {
       case 'lockScreen': execFile('rundll32.exe', ['user32.dll,LockWorkStation'], { windowsHide: true }, () => {}); break;
       case 'taskManager': openTaskManager(); break;
       case 'clearClipboard': clipboardHistory.clear(); lastClipboardText = ''; break;
+      case 'testWxIsland': showWxIsland({ appId: 'wechat', appName: '微信', color: '#07c160', count: 0, title: '微信', body: '收到新消息' }); break;
       case 'update': updates.check(true); break;
       case 'onboarding': if (typeof openOnboarding === 'function') openOnboarding(true); break;
       default: break;
@@ -4814,6 +5491,7 @@ app.whenReady().then(async () => {
   topbarBgTimer = setInterval(captureTopbarBackdrop, 1500);
   layoutWatchTimer = setInterval(checkLayoutDrift, 700);
   startMediaWatcher();
+  startWechatToastWatcher();
   // 启动后立即预热后台托盘缓存，之后每 15 秒静默更新，确保点 ⌃ 零延迟秒开
   if (!IS_SELFTEST) {
     updates.start();
@@ -4992,6 +5670,7 @@ function selfTest() {
 
 function restoreNativeTaskbarOnExit() {
   stopMediaWatcher();
+  stopWechatToastWatcher();
   if (controlCenter && typeof controlCenter.stop === 'function') controlCenter.stop();
   if (IS_SELFTEST) return;
   win32.removeTopAppBar();

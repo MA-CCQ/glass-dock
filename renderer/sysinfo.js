@@ -205,7 +205,7 @@ function render(data) {
 
   const media = data.media || {};
   mediaSongEl.textContent = media.title || '暂无正在播放的媒体';
-  mediaArtistEl.textContent = media.artist || (media.title ? '正在同步播放信息' : '在音乐或视频软件中开始播放后将同步显示');
+  mediaArtistEl.textContent = media.artist || (media.title ? '正在同步播放信息' : '开始播放后将自动同步');
   if (mediaAlbumEl) {
     if (media.albumName) {
       mediaAlbumEl.textContent = `专辑 · ${media.albumName}`;

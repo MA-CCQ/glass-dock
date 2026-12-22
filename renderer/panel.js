@@ -1159,39 +1159,57 @@ window.__scrollDock = (px) => {
 
 buildLoupeDisplacementMap();
 
-// 微信新消息提醒：在底栏微信图标右上角挂载红色呼吸角标并触发一次轻弹
-let lastWxAlert = { unread: false, count: 0 };
+// 消息提醒：在底栏对应应用图标右上角挂载红色呼吸角标并触发一次轻弹
+let lastWxAlert = { unread: false, count: 0, apps: [] };
+function tileMatchesAlertApp(label, app) {
+  if (!app) return false;
+  const low = String(label || '').toLowerCase();
+  if (app.id === 'wechat') return /(微信|weixin|wechat)/i.test(label) && !/(企业微信|wxwork|wecom)/i.test(label);
+  const name = String(app.name || '').trim().toLowerCase();
+  if (name && low.includes(name)) return true;
+  if (Array.isArray(app.exes)) {
+    for (const exe of app.exes) {
+      const base = String(exe || '').replace(/\.exe$/i, '').toLowerCase();
+      if (base.length >= 2 && new RegExp(`(?:^|[^a-z0-9])${base}(?:$|[^a-z0-9])`, 'i').test(label)) return true;
+    }
+  }
+  return false;
+}
 function syncWechatAlert(info) {
   if (!info || typeof info !== 'object') return;
-  lastWxAlert = { unread: Boolean(info.unread), count: Math.max(0, Number(info.count) || 0) };
+  const fallbackApps = info.unread && !Array.isArray(info.apps)
+    ? [{ id: info.appId || 'wechat', name: info.appName || '微信', exes: ['Weixin.exe', 'WeChat.exe'], count: Math.max(0, Number(info.count) || 0) }]
+    : (Array.isArray(info.apps) ? info.apps : []);
+  lastWxAlert = {
+    unread: Boolean(info.unread),
+    count: Math.max(0, Number(info.count) || 0),
+    apps: info.unread ? fallbackApps : [],
+  };
   const tiles = document.querySelectorAll('.tile');
   for (const t of tiles) {
     const label = `${t.getAttribute('aria-label') || ''} ${t.getAttribute('title') || ''} ${t.textContent || ''}`;
-    const isWx = /(微信|weixin|wechat)/i.test(label);
+    const matchedApp = lastWxAlert.unread ? lastWxAlert.apps.find((a) => tileMatchesAlertApp(label, a)) : null;
     const oldBadge = t.querySelector('.wx-badge');
-    if (!isWx) {
+    if (!matchedApp) {
       if (oldBadge) oldBadge.remove();
+      t.classList.remove('wx-bounce');
       continue;
     }
     const icon = t.querySelector('.icon');
     if (!icon) continue;
-    if (lastWxAlert.unread) {
-      let badge = oldBadge;
-      if (!badge) {
-        badge = document.createElement('span');
-        badge.className = 'wx-badge';
-        badge.setAttribute('aria-hidden', 'true');
-        icon.appendChild(badge);
-      }
-      badge.textContent = lastWxAlert.count > 99 ? '99+' : (lastWxAlert.count > 0 ? String(lastWxAlert.count) : '');
-      if (info.bounce) {
-        t.classList.remove('wx-bounce');
-        void t.offsetWidth;
-        t.classList.add('wx-bounce');
-      }
-    } else if (oldBadge) {
-      oldBadge.remove();
+    let badge = oldBadge;
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'wx-badge';
+      badge.setAttribute('aria-hidden', 'true');
+      icon.appendChild(badge);
+    }
+    const cnt = Math.max(0, Number(matchedApp.count) || 0);
+    badge.textContent = cnt > 99 ? '99+' : (cnt > 0 ? String(cnt) : '');
+    if (info.bounce && (!info.appId || info.appId === matchedApp.id)) {
       t.classList.remove('wx-bounce');
+      void t.offsetWidth;
+      t.classList.add('wx-bounce');
     }
   }
 }

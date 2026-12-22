@@ -160,3 +160,83 @@ test('parseTagFromHeaders extracts stable tag from Location header and latest us
   const tag = await latest(failFetch, new AbortController().signal, async () => 'v1.6.1');
   assert.equal(tag, 'v1.6.1');
 });
+
+test('parseReleaseNotes categorizes markdown release notes and skips download sections', () => {
+  const { parseReleaseNotes } = require('../lib/updates');
+  const md = [
+    '### 新增',
+    '- **多应用提醒** 支持在设置里勾选 QQ、飞书、钉钉等应用',
+    '- 自定义进程名支持热更新',
+    '### 修复',
+    '- **灵动岛崩溃**：修复未定义变量导致的闪退',
+    '### 性能优化',
+    '- **轮询降耗** 减少无变化时的重绘',
+    '### 下载与校验',
+    '- DewDock-1.7.1-x64-setup.exe',
+    '- SHA256SUMS.txt',
+  ].join('\n');
+  const parsed = parseReleaseNotes(md);
+  assert.equal(parsed.counts.feat, 2);
+  assert.equal(parsed.counts.fix, 1);
+  assert.equal(parsed.counts.perf, 1);
+  assert.equal(parsed.counts.breaking, 0);
+  assert.equal(parsed.counts.notice, 0);
+  assert.equal(parsed.totalItems, 4);
+  assert.equal(parsed.groups[0].items[0].title, '多应用提醒');
+  assert.equal(parsed.groups[1].items[0].title, '灵动岛崩溃');
+});
+
+test('fetchReleaseDetails collects multi-version releases between current and target and falls back gracefully', async () => {
+  const { fetchReleaseDetails } = require('../lib/updates');
+  const mockReleases = [
+    {
+      tag_name: 'v1.8.0',
+      published_at: '2026-12-22T08:00:00Z',
+      body: '### 新增\n- **更新中心** 现代化更新弹窗',
+      assets: [{ name: 'DewDock-1.8.0-x64-setup.exe', size: 88200000 }],
+    },
+    {
+      tag_name: 'v1.7.1',
+      published_at: '2026-12-20T08:00:00Z',
+      body: '### 修复\n- **通知修复** 修复托盘漏报',
+      assets: [{ name: 'DewDock-1.7.1-x64-setup.exe', size: 86100000 }],
+    },
+    {
+      tag_name: 'v1.7.0',
+      published_at: '2026-12-18T08:00:00Z',
+      body: '### 新增\n- 旧版本',
+      assets: [],
+    },
+  ];
+  const res = await fetchReleaseDetails({
+    fetch: async () => ({ ok: true, text: async () => JSON.stringify(mockReleases) }),
+    tag: 'v1.8.0',
+    currentVersion: '1.7.0',
+  });
+  assert.equal(res.length, 2);
+  assert.equal(res[0].tag, 'v1.8.0');
+  assert.equal(res[0].publishedAt, '2026-12-22');
+  assert.equal(res[0].assetSize, 88200000);
+  assert.equal(res[1].tag, 'v1.7.1');
+
+  const fallback = await fetchReleaseDetails({
+    fetch: async () => { throw new Error('offline'); },
+    tag: 'v1.8.0',
+    currentVersion: '1.7.0',
+  });
+  assert.equal(fallback.length, 1);
+  assert.equal(fallback[0].tag, 'v1.8.0');
+  assert.equal(fallback[0].totalItems, 0);
+});
+
+test('createUpdateChecker uses showUpdateDialog hook when provided', async () => {
+  const opened = [];
+  const x = fixture({
+    showUpdateDialog: async (tag, opts) => opened.push({ tag, opts }),
+  });
+  await x.check(true);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].tag, 'v1.10.0');
+  assert.equal(opened[0].opts.manual, true);
+  assert.equal(x.dialogs.length, 0);
+});
