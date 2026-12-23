@@ -24,8 +24,9 @@
           <button id="btnToday" class="pill-btn" type="button">今天</button>
         </div>
         <div class="header-actions">
-          <button id="btnFocus" class="pill-btn" type="button" title="开启专注模式并静音日程提醒">专注</button>
-          <button id="btnWinNotif" class="pill-btn" type="button" title="打开 Windows 系统通知中心 (Win+N)">通知</button>
+          <button id="calendarSettings" class="pill-btn" type="button">设置</button>
+          <button id="btnFocus" class="pill-btn" type="button" title="专注模式">专注</button>
+          <button id="btnWinNotif" class="pill-btn" type="button" title="系统通知 (Win+N)">通知</button>
         </div>
       </header>
 
@@ -38,11 +39,20 @@
         <div class="agenda-head">
           <span id="selectedLabel" class="agenda-date">今天</span>
           <span id="focusHint" class="focus-hint hidden">专注免打扰中</span>
+          <button id="weekToggle" class="pill-btn" type="button" aria-pressed="false">未来7天</button>
         </div>
+        <div id="focusSummary" class="calendar-summary hidden"></div>
+        <div id="calendarStatus" class="calendar-status" role="status" aria-live="polite"></div>
         <div id="remList" class="rem-list"></div>
+        <div class="rem-options">
+          <input id="remDate" type="date" aria-label="日程日期" />
+          <select id="remRepeat" aria-label="重复日程"><option value="">不重复</option><option value="daily">每天</option><option value="weekly">每周</option><option value="monthly">每月</option></select>
+          <button id="undoReminder" class="pill-btn" type="button" disabled>撤销</button>
+          <button id="cancelEdit" class="pill-btn hidden" type="button">取消编辑</button>
+        </div>
         <form id="remForm" class="rem-form">
           <input id="remTime" type="time" class="rem-time" aria-label="提醒时间" />
-          <input id="remInput" type="text" class="rem-input" placeholder="添加日程或提醒，回车保存…" maxlength="120" aria-label="日程内容" />
+          <input id="remInput" type="text" class="rem-input" placeholder="添加日程…" maxlength="120" aria-label="日程内容" />
           <button type="submit" class="add-btn">添加</button>
         </form>
       </section>

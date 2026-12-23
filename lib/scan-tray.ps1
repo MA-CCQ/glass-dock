@@ -139,14 +139,11 @@ $exclude = @(
 )
 
 $runningByName = @{}
+# Only read ProcessName and Id here; reading .Path for every process takes 4-6 seconds.
 Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
   $bn = $_.ProcessName.ToLower()
   if (-not $runningByName.ContainsKey($bn)) {
-    $p = ''
-    try { if ($_.Path) { $p = $_.Path } } catch {}
-    $runningByName[$bn] = @{ pid = $_.Id; path = $p; pids = [Collections.Generic.List[int]]::new() }
-  } elseif (-not $runningByName[$bn].path) {
-    try { if ($_.Path) { $runningByName[$bn].path = $_.Path } } catch {}
+    $runningByName[$bn] = @{ pid = $_.Id; pids = [Collections.Generic.List[int]]::new() }
   }
   $runningByName[$bn].pids.Add($_.Id)
 }
@@ -168,8 +165,15 @@ Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyCont
     return
   }
   $info = $runningByName[$base]
-  $resolved = $info.path
-  if (-not $resolved) { $resolved = Resolve-KnownPath $rawExe }
+  $resolved = Resolve-KnownPath $rawExe
+  if (-not $resolved -or -not (Test-Path -LiteralPath $resolved)) {
+    foreach ($candPid in $info.pids) {
+      try {
+        $candPath = (Get-Process -Id $candPid -ErrorAction Stop).Path
+        if ($candPath -and (Test-Path -LiteralPath $candPath)) { $resolved = $candPath; break }
+      } catch {}
+    }
+  }
   $tip = ([string]$prop.InitialTooltip).Trim()
   $tipLine = if ($tip) { ($tip -split "[\r\n]+")[0].Trim() } else { '' }
   $iconFile = Ensure-TrayIcon $base $resolved

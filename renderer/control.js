@@ -35,6 +35,7 @@ const volIconMute = document.getElementById('volIconMute');
 const batteryPill = document.getElementById('batteryPill');
 const statusToast = document.getElementById('statusToast');
 const extraMonitors = document.getElementById('extraMonitors');
+const brightnessName = document.getElementById('brightnessName');
 const connModule = document.querySelector('.conn-module');
 const sideCol = document.querySelector('.side-col');
 const topRow = document.querySelector('.top-row');
@@ -82,58 +83,84 @@ function applyControlTileConfig(tiles) {
     const connHidden = connModule ? connModule.classList.contains('hidden') : false;
     const sideHidden = sideCol ? sideCol.classList.contains('hidden') : false;
     topRow.classList.toggle('single-col', connHidden || sideHidden);
+    topRow.classList.toggle('hidden', connHidden && sideHidden);
   }
 }
 
-function renderExtraMonitors(monitors) {
-  if (!extraMonitors) return;
-  if (!Array.isArray(monitors) || monitors.length <= 1) {
-    extraMonitors.classList.add('hidden');
-    extraMonitors.replaceChildren();
-    return;
+const extraBrightnessControls = new Map();
+let primaryBrightnessControl = null;
+function connectedMonitors() {
+  const seen = new Set();
+  return (Array.isArray(current.monitors) ? current.monitors : []).filter((m) => {
+    if (!m || typeof m.instanceName !== 'string' || !m.instanceName || seen.has(m.instanceName)) return false;
+    seen.add(m.instanceName); return true;
+  });
+}
+// Keep one controller per physical identity. Polls update values without replacing
+// focused inputs; disconnecting an identity cancels its queued writes.
+function createBrightnessControl({ section, title, range, fill, thumb, pct }) {
+  const control = { section, id: '', dragging: false, pending: null, timer: null, lastSent: 0, lastInput: 0 };
+  control.cancel = () => { clearTimeout(control.timer); control.timer = null; control.pending = null; control.dragging = false; };
+  control.flush = () => {
+    clearTimeout(control.timer); control.timer = null;
+    const pending = control.pending; control.pending = null;
+    if (!pending || pending.instanceName !== control.id || !connectedMonitors().some((m) => m.instanceName === pending.instanceName)) return;
+    control.lastSent = Date.now(); sendAction('setBrightness', pending);
+  };
+  control.update = (monitor) => {
+    const nextId = monitor ? monitor.instanceName : '';
+    if (nextId !== control.id) { control.cancel(); control.lastInput = 0; control.lastSent = 0; control.id = nextId; }
+    range.disabled = !monitor;
+    const name = monitor && monitor.name || '显示器';
+    if (title) { title.textContent = name; title.title = name; }
+    range.setAttribute('aria-label', name + ' 亮度');
+    if (monitor && !control.dragging && !control.pending && Date.now() - control.lastInput > 900) {
+      range.value = String(monitor.brightness); applySliderVisual(fill, thumb, pct, monitor.brightness, false);
+    }
+  };
+  range.addEventListener('pointerdown', () => { control.dragging = true; });
+  range.addEventListener('input', () => {
+    if (!control.id || !connectedMonitors().some((m) => m.instanceName === control.id)) return;
+    const brightness = Math.max(0, Math.min(100, Math.round(Number(range.value) || 0)));
+    control.lastInput = Date.now();
+    applySliderVisual(fill, thumb, pct, brightness, false);
+    control.pending = { brightness, instanceName: control.id };
+    const wait = Math.max(0, 70 - (Date.now() - control.lastSent));
+    if (!wait) control.flush(); else if (!control.timer) control.timer = setTimeout(control.flush, wait);
+  });
+  range.addEventListener('change', control.flush);
+  range.addEventListener('blur', () => { control.flush(); control.dragging = false; });
+  range.addEventListener('pointercancel', control.cancel);
+  return control;
+}
+function renderBrightnessControls() {
+  const monitors = current.hasBrightness ? connectedMonitors() : [];
+  const primary = monitors[0];
+  brightnessCard.classList.toggle('hidden', !current.hasBrightness);
+  if (!primaryBrightnessControl) primaryBrightnessControl = createBrightnessControl({ section: brightnessCard, title: brightnessName, range: brightnessRange, fill: brightnessFill, thumb: brightnessHandle, pct: brightnessVal });
+  primaryBrightnessControl.update(primary);
+  if (!primary && current.hasBrightness) brightnessVal.textContent = '识别中…';
+  const extra = monitors.slice(1); const liveIds = new Set(extra.map((m) => m.instanceName));
+  for (const [id, control] of extraBrightnessControls) {
+    if (!liveIds.has(id)) { control.cancel(); control.section.remove(); extraBrightnessControls.delete(id); }
   }
-  extraMonitors.classList.remove('hidden');
-  extraMonitors.replaceChildren(
-    ...monitors.slice(1).map((m, i) => {
-      const sec = document.createElement('section');
-      sec.className = 'module slider-mod';
-      const head = document.createElement('div');
-      head.className = 'mod-head';
-      const title = document.createElement('span');
-      title.textContent = m.name || `显示器 ${i + 2}`;
-      const pct = document.createElement('span');
-      pct.className = 'mod-pct';
-      pct.textContent = `${m.brightness}%`;
-      head.append(title, pct);
-
-      const row = document.createElement('div');
-      row.className = 'mac-slider-row';
-      const track = document.createElement('div');
-      track.className = 'mac-track';
-      const fill = document.createElement('div');
-      fill.className = 'mac-fill';
-      const thumb = document.createElement('div');
-      thumb.className = 'mac-thumb';
-      const range = document.createElement('input');
-      range.type = 'range';
-      range.min = '0';
-      range.max = '100';
-      range.value = String(m.brightness);
-      range.setAttribute('aria-label', `${title.textContent} 亮度`);
-      applySliderVisual(fill, thumb, pct, m.brightness, false);
-      let tmr = null;
-      range.addEventListener('input', () => {
-        const v = Number(range.value);
-        applySliderVisual(fill, thumb, pct, v, false);
-        clearTimeout(tmr);
-        tmr = setTimeout(() => sendAction('setBrightness', { brightness: v, instanceName: m.instanceName }), 60);
-      });
-      track.append(fill, thumb, range);
-      row.append(track);
-      sec.append(head, row);
-      return sec;
-    })
-  );
+  extra.forEach((monitor, index) => {
+    let control = extraBrightnessControls.get(monitor.instanceName);
+    if (!control) {
+      const section = document.createElement('section'); section.className = 'module slider-mod';
+      const head = document.createElement('div'); head.className = 'mod-head';
+      const title = document.createElement('span'); const pct = document.createElement('span'); pct.className = 'mod-pct'; head.append(title, pct);
+      const track = document.createElement('div'); track.className = 'mac-track';
+      const fill = document.createElement('div'); fill.className = 'mac-fill';
+      const thumb = document.createElement('div'); thumb.className = 'mac-thumb';
+      const range = document.createElement('input'); range.type = 'range'; range.min = '0'; range.max = '100'; range.step = '1';
+      track.append(fill, thumb, range); section.append(head, track);
+      control = createBrightnessControl({ section, title, range, fill, thumb, pct }); extraBrightnessControls.set(monitor.instanceName, control);
+    }
+    control.update(monitor);
+    if (extraMonitors.children[index] !== control.section) extraMonitors.insertBefore(control.section, extraMonitors.children[index] || null);
+  });
+  extraMonitors.classList.toggle('hidden', !extra.length);
 }
 
 const btnSubBack = document.getElementById('btnSubBack');
@@ -161,9 +188,7 @@ let current = {
 let activeSub = ''; // '' | 'wifi' | 'bt'
 let subSeq = 0;
 let draggingVol = false;
-let draggingBri = false;
 let volTimer = null;
-let briTimer = null;
 
 function wifiSignalSvg(signal) {
   const s = Number(signal) || 0;
@@ -187,6 +212,9 @@ function btDeviceSvg(kind) {
   }
   if (kind === 'headset') {
     return '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 11a6 6 0 0 1 12 0"/><rect x="3" y="11" width="3" height="5" rx="1.2"/><rect x="14" y="11" width="3" height="5" rx="1.2"/></svg>';
+  }
+  if (kind === 'speaker') {
+    return '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="2.5" width="10" height="15" rx="2"/><circle cx="10" cy="12" r="2.7"/><circle cx="10" cy="6.5" r=".7"/></svg>';
   }
   if (kind === 'phone') {
     return '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="6" y="2.8" width="8" height="14.4" rx="2"/><path d="M9 14.8h2"/></svg>';
@@ -235,15 +263,7 @@ function render(data) {
   tileTaskbar.setAttribute('aria-pressed', String(Boolean(current.nativeTaskbarHidden)));
   taskbarSub.textContent = current.nativeTaskbarHidden ? '已隐藏' : '已显示';
 
-  if (current.hasBrightness) {
-    brightnessCard.classList.remove('hidden');
-    if (!draggingBri) {
-      brightnessRange.value = String(current.brightness);
-      applySliderVisual(brightnessFill, brightnessHandle, brightnessVal, current.brightness, false);
-    }
-  } else {
-    brightnessCard.classList.add('hidden');
-  }
+  renderBrightnessControls();
 
   if (!draggingVol) {
     volumeRange.value = String(current.volume);
@@ -277,10 +297,9 @@ function render(data) {
     iDark.classList.toggle('hidden', mode !== 'dark');
   }
   if (tBtn) {
-    const labelMap = { auto: '外观：自动跟随背景（点击切换）', light: '外观：白天浅色模式（点击切换）', dark: '外观：夜间深色模式（点击切换）' };
+    const labelMap = { auto: '外观：自动', light: '外观：浅色', dark: '外观：深色' };
     tBtn.title = labelMap[mode] || labelMap.auto;
   }
-  renderExtraMonitors(current.monitors);
   syncSubToggle();
 }
 
@@ -290,11 +309,11 @@ function sendAction(name, value) {
 
 function renderWifiList(list) {
   if (!current.wifiOn) {
-    subList.innerHTML = '<div class="sub-empty">Wi-Fi 已关闭<br>开启后查看附近网络</div>';
+    subList.innerHTML = '<div class="sub-empty">Wi-Fi 已关闭</div>';
     return;
   }
   if (!Array.isArray(list) || !list.length) {
-    subList.innerHTML = '<div class="sub-empty">暂未扫描到可用网络</div>';
+    subList.innerHTML = '<div class="sub-empty">无可用网络</div>';
     return;
   }
   subList.replaceChildren(
@@ -315,13 +334,10 @@ function renderWifiList(list) {
       name.textContent = net.ssid;
       const sub = document.createElement('span');
       sub.className = 'net-sub';
-      const parts = [];
-      if (net.connected) parts.push('已连接');
-      else if (net.saved) parts.push('已保存');
-      else parts.push(net.secure ? '加密网络' : '开放网络');
-      if (net.band) parts.push(net.band);
-      parts.push(`${net.signal}%`);
-      sub.textContent = parts.join(' · ');
+      if (net.connected) sub.textContent = '已连接';
+      else if (net.saved) sub.textContent = '已保存';
+      else sub.textContent = net.secure ? '加密' : '开放';
+      sub.title = '';
       main.append(name, sub);
 
       row.append(ico, main);
@@ -333,8 +349,10 @@ function renderWifiList(list) {
         disc.addEventListener('click', async (e) => {
           e.stopPropagation();
           if (window.controlCenter && window.controlCenter.disconnectWifi) {
-            await window.controlCenter.disconnectWifi();
-            setTimeout(() => loadSubView('wifi'), 450);
+            disc.disabled = true;
+            const result = await window.controlCenter.disconnectWifi().catch(() => null);
+            if (!result?.ok) { disc.disabled = false; showToast('断开失败'); }
+            setTimeout(() => activeSub === 'wifi' && loadSubView('wifi'), 450);
           }
         });
         row.appendChild(disc);
@@ -345,12 +363,19 @@ function renderWifiList(list) {
         row.appendChild(lock);
       }
 
+      row.addEventListener('keydown', (event) => {
+        if (event.target === row && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); row.click(); }
+      });
+      let connecting = false;
       row.addEventListener('click', async () => {
+        if (connecting) return;
         if (net.connected) return;
         if (net.saved && window.controlCenter && window.controlCenter.connectWifi) {
+          connecting = true;
           sub.textContent = '正在连接…';
-          const res = await window.controlCenter.connectWifi(net.ssid);
-          if (res && res.ok) setTimeout(() => loadSubView('wifi'), 900);
+          const res = await window.controlCenter.connectWifi(net.ssid).catch(() => null);
+          connecting = false;
+          if (res && res.ok) setTimeout(() => activeSub === 'wifi' && loadSubView('wifi'), 900);
           else sendAction('openWifiSettings');
         } else {
           sendAction('openWifiSettings');
@@ -363,17 +388,29 @@ function renderWifiList(list) {
 
 function renderBtList(list) {
   if (!current.bluetoothOn) {
-    subList.innerHTML = '<div class="sub-empty">蓝牙已关闭<br>开启后查看已配对设备</div>';
+    subList.innerHTML = '<div class="sub-empty">蓝牙已关闭</div>';
     return;
   }
   if (!Array.isArray(list) || !list.length) {
-    subList.innerHTML = '<div class="sub-empty">暂无已配对蓝牙设备</div>';
+    subList.innerHTML = '<div class="sub-empty">无已配对设备</div>';
     return;
   }
-  subList.replaceChildren(
-    ...list.map((dev) => {
-      const row = document.createElement('button');
-      row.type = 'button';
+  const groupLabels = { keyboard: '键盘', mouse: '鼠标', headset: '耳机', speaker: '音箱', phone: '手机', generic: '其他设备' };
+  const order = ['keyboard', 'mouse', 'headset', 'speaker', 'phone', 'generic'];
+  const sorted = [...list].sort((a, b) => order.indexOf(a.kind || 'generic') - order.indexOf(b.kind || 'generic') || Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name, 'zh-CN'));
+  const duplicates = new Map();
+  for (const device of list) duplicates.set(device.name, (duplicates.get(device.name) || 0) + 1);
+  let lastGroup = '';
+  const rows = [];
+  for (const dev of sorted) {
+      const kind = order.includes(dev.kind) ? dev.kind : 'generic';
+      if (kind !== lastGroup) {
+        lastGroup = kind;
+        const heading = document.createElement('div'); heading.className = 'device-section'; heading.textContent = groupLabels[kind]; rows.push(heading);
+      }
+      const row = document.createElement('div');
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', dev.name);
       row.className = dev.connected ? 'net-row connected' : 'net-row';
 
       const ico = document.createElement('span');
@@ -388,52 +425,99 @@ function renderBtList(list) {
       const sub = document.createElement('span');
       sub.className = 'net-sub';
       sub.textContent = dev.connected ? '已连接' : '已配对';
-      main.append(name, sub);
+      if (duplicates.get(dev.name) > 1) {
+        const suffix = /DEV_([A-F0-9]{12})/i.exec(dev.instanceId || '')?.[1]?.slice(-6) || String(dev.id || dev.instanceId || '').slice(-8);
+        if (suffix) sub.textContent += ` · ${suffix}`;
+      }
+      const settings = document.createElement('button');
+      settings.type = 'button'; settings.className = 'device-name-button'; settings.title = '蓝牙设置';
+      settings.addEventListener('click', () => sendAction('openBtSettings'));
+      settings.append(name);
+      main.append(settings, sub);
 
       row.append(ico, main);
       if (typeof dev.battery === 'number') {
         const bat = document.createElement('span');
         bat.className = 'net-badge';
         bat.textContent = `${dev.battery}%`;
+        if (dev.battery <= 20) { bat.classList.add('battery-low'); bat.title = '电量低'; }
         row.appendChild(bat);
       }
-      if (dev.connected && window.controlCenter && window.controlCenter.disconnectBluetooth) {
+      if (dev.connected) {
         const disc = document.createElement('button');
         disc.type = 'button';
         disc.className = 'net-action';
-        disc.textContent = '断开';
-        disc.addEventListener('click', async (e) => {
+        disc.textContent = '管理';
+        disc.title = '蓝牙设置';
+        disc.setAttribute('aria-label', `管理 ${dev.name}`);
+        disc.addEventListener('click', (e) => {
           e.stopPropagation();
-          sub.textContent = '正在断开…';
-          const res = await window.controlCenter.disconnectBluetooth(dev.name);
-          if (res && res.ok) {
-            showToast(`已请求断开「${dev.name}」`);
-            setTimeout(() => activeSub === 'bt' && loadSubView('bt'), 700);
-          } else {
-            sub.textContent = '已连接';
-            showToast('需系统权限或不支持直接断开，可在管理设置中操作', 3200);
-          }
+          sendAction('openBtSettings');
         });
         row.appendChild(disc);
       }
-      row.addEventListener('click', () => sendAction('openBtSettings'));
-      return row;
-    })
-  );
+      rows.push(row);
+  }
+  subList.replaceChildren(...rows);
+}
+
+function renderAudioList(data) {
+  subList.replaceChildren();
+  const addText = (text, className = 'audio-heading') => { const el = document.createElement('div'); el.className = className; el.textContent = text; subList.appendChild(el); };
+  if (!data || !data.ok) { addText('无法读取音频', 'sub-empty'); return; }
+  addText('输出设备');
+  if (!data.outputs.length) addText('无输出设备', 'sub-empty');
+  for (const output of data.outputs) {
+    const button = document.createElement('button'); button.className = 'audio-output'; button.type = 'button';
+    button.textContent = (output.active ? '● ' : '') + output.name; button.setAttribute('aria-pressed', String(output.active));
+    button.addEventListener('click', async () => {
+      if (output.active || button.disabled) return;
+      const seq = ++subSeq; subList.querySelectorAll('button').forEach((b) => { b.disabled = true; }); button.textContent = '正在切换…';
+      let result; try { result = await window.controlCenter.audio({cmd:'output',id:output.id}); } catch { result = null; }
+      if (seq !== subSeq || activeSub !== 'audio') return;
+      if (!result || !result.ok) showToast('切换失败');
+      if (result && result.ok) renderAudioList(result); else loadSubView('audio');
+    }); subList.appendChild(button);
+  }
+  addText('应用音量');
+  if (!data.sessions.length) addText('暂无应用', 'sub-empty');
+  for (const session of data.sessions) {
+    const row = document.createElement('label'); row.className = 'audio-session';
+    const name = document.createElement('span'); name.textContent = session.name;
+    const value = document.createElement('span'); value.className = 'audio-value'; value.textContent = session.volume + '%';
+    const range = document.createElement('input'); range.type = 'range'; range.min = '0'; range.max = '100'; range.value = String(session.volume); range.setAttribute('aria-label', session.name + ' 音量');
+    range.addEventListener('input', () => { value.textContent = range.value + '%'; });
+    range.addEventListener('change', async () => {
+      range.disabled = true;
+      let result; try { result = await window.controlCenter.audio({cmd:'volume',id:session.id,volume:Number(range.value)}); } catch { result = null; }
+      if (activeSub !== 'audio' || !range.isConnected) return;
+      range.disabled = false;
+      if (!result || !result.ok) { range.value = String(session.volume); value.textContent = session.volume + '%'; showToast('调整失败'); }
+      else { session.volume = Number(range.value); }
+    });
+    row.append(name, value, range); subList.appendChild(row);
+  }
 }
 
 async function loadSubView(kind) {
   const seq = ++subSeq;
   btnSubRefresh.classList.add('spinning');
+  if (kind === 'audio') {
+    subList.replaceChildren(); const loading = document.createElement('div'); loading.className = 'sub-empty'; loading.textContent = '读取中…'; subList.appendChild(loading);
+    let data;
+    try { data = window.controlCenter && window.controlCenter.audio ? await window.controlCenter.audio({cmd:'list'}) : null; } catch { data = null; }
+    if (seq !== subSeq || activeSub !== 'audio') return;
+    btnSubRefresh.classList.remove('spinning'); renderAudioList(data); return;
+  }
   if (kind === 'wifi') {
     if (!current.wifiOn) {
       btnSubRefresh.classList.remove('spinning');
       renderWifiList([]);
       return;
     }
-    subList.innerHTML = '<div class="sub-empty">正在扫描附近 Wi-Fi…</div>';
+    subList.innerHTML = '<div class="sub-empty">扫描中…</div>';
     const list = window.controlCenter && window.controlCenter.listWifi
-      ? await window.controlCenter.listWifi()
+      ? await window.controlCenter.listWifi().catch(() => [])
       : [];
     if (seq !== subSeq || activeSub !== 'wifi') return;
     btnSubRefresh.classList.remove('spinning');
@@ -444,9 +528,9 @@ async function loadSubView(kind) {
       renderBtList([]);
       return;
     }
-    subList.innerHTML = '<div class="sub-empty">正在读取已配对设备…</div>';
+    subList.innerHTML = '<div class="sub-empty">读取中…</div>';
     const list = window.controlCenter && window.controlCenter.listBluetooth
-      ? await window.controlCenter.listBluetooth()
+      ? await window.controlCenter.listBluetooth().catch(() => [])
       : [];
     if (seq !== subSeq || activeSub !== 'bt') return;
     btnSubRefresh.classList.remove('spinning');
@@ -458,8 +542,9 @@ function openSubView(kind) {
   activeSub = kind;
   mainView.classList.add('hidden');
   subView.classList.remove('hidden');
-  subTitle.textContent = kind === 'wifi' ? 'Wi-Fi' : '蓝牙';
-  btnSubMore.textContent = kind === 'wifi' ? '更多网络设置 ›' : '管理蓝牙设备 ›';
+  subTitle.textContent = kind === 'audio' ? '声音' : (kind === 'wifi' ? 'Wi-Fi' : '蓝牙');
+  btnSubMore.textContent = kind === 'audio' ? '声音设置 ›' : (kind === 'wifi' ? '网络设置 ›' : '蓝牙设置 ›');
+  subToggle.classList.toggle('hidden', kind === 'audio');
   syncSubToggle();
   loadSubView(kind);
 }
@@ -526,7 +611,7 @@ subToggle.addEventListener('click', () => {
   }
 });
 btnSubMore.addEventListener('click', () => {
-  sendAction(activeSub === 'wifi' ? 'openWifiSettings' : 'openBtSettings');
+  sendAction(activeSub === 'audio' ? 'openSoundSettings' : (activeSub === 'wifi' ? 'openWifiSettings' : 'openBtSettings'));
 });
 
 tileFocus.addEventListener('click', () => sendAction('toggleFocus'));
@@ -540,8 +625,19 @@ btnMute.addEventListener('click', (e) => {
   sendAction('setMute', next);
 });
 
+let volLastSentAt = 0;
+let volPendingVal = null;
 volumeRange.addEventListener('pointerdown', () => { draggingVol = true; });
-window.addEventListener('pointerup', () => { draggingVol = false; draggingBri = false; });
+window.addEventListener('pointerup', () => {
+  if (draggingVol && volPendingVal !== null) {
+    clearTimeout(volTimer); volTimer = null;
+    sendAction('setVolume', volPendingVal);
+    volPendingVal = null;
+  }
+  draggingVol = false;
+  if (primaryBrightnessControl) { primaryBrightnessControl.flush(); primaryBrightnessControl.dragging = false; }
+  for (const control of extraBrightnessControls.values()) { control.flush(); control.dragging = false; }
+});
 volumeRange.addEventListener('input', () => {
   const v = Number(volumeRange.value);
   current.volume = v;
@@ -549,25 +645,36 @@ volumeRange.addEventListener('input', () => {
   applySliderVisual(volumeFill, volumeHandle, volumeVal, v, current.muted);
   volIconOn.classList.toggle('hidden', v <= 0 && current.muted);
   volIconMute.classList.toggle('hidden', !(v <= 0 && current.muted));
-  clearTimeout(volTimer);
-  volTimer = setTimeout(() => sendAction('setVolume', v), 45);
+  // 固定节奏节流提交最新值，避免连续拖动时防抖一直重置直到停手才生效
+  volPendingVal = v;
+  const now = Date.now();
+  const wait = 50 - (now - volLastSentAt);
+  if (wait <= 0) {
+    clearTimeout(volTimer); volTimer = null;
+    volLastSentAt = now;
+    volPendingVal = null;
+    sendAction('setVolume', v);
+  } else if (!volTimer) {
+    volTimer = setTimeout(() => {
+      volTimer = null;
+      if (volPendingVal === null) return;
+      volLastSentAt = Date.now();
+      const latest = volPendingVal;
+      volPendingVal = null;
+      sendAction('setVolume', latest);
+    }, wait);
+  }
 });
 volumeRange.addEventListener('change', () => {
-  clearTimeout(volTimer);
+  clearTimeout(volTimer); volTimer = null;
+  volPendingVal = null;
+  volLastSentAt = Date.now();
   sendAction('setVolume', Number(volumeRange.value));
 });
 
-brightnessRange.addEventListener('pointerdown', () => { draggingBri = true; });
-brightnessRange.addEventListener('input', () => {
-  const b = Number(brightnessRange.value);
-  current.brightness = b;
-  applySliderVisual(brightnessFill, brightnessHandle, brightnessVal, b, false);
-  clearTimeout(briTimer);
-  briTimer = setTimeout(() => sendAction('setBrightness', b), 55);
-});
-brightnessRange.addEventListener('change', () => {
-  clearTimeout(briTimer);
-  sendAction('setBrightness', Number(brightnessRange.value));
+window.addEventListener('pointercancel', () => {
+  if (primaryBrightnessControl) primaryBrightnessControl.cancel();
+  for (const control of extraBrightnessControls.values()) control.cancel();
 });
 
 document.getElementById('btnThemeMode')?.addEventListener('click', () => {
@@ -575,12 +682,12 @@ document.getElementById('btnThemeMode')?.addEventListener('click', () => {
   const cur = order.includes(current.themeMode) ? current.themeMode : 'auto';
   const next = order[(order.indexOf(cur) + 1) % order.length];
   current.themeMode = next;
-  const textMap = { auto: '已切换为：自动跟随背景', light: '已切换为：白天浅色模式', dark: '已切换为：夜间深色模式' };
+  const textMap = { auto: '外观：自动', light: '外观：浅色', dark: '外观：深色' };
   showToast(textMap[next]);
   render(current);
   sendAction('setThemeMode', next);
 });
-document.getElementById('btnSoundSettings').addEventListener('click', () => sendAction('openSoundSettings'));
+document.getElementById('btnSoundSettings').addEventListener('click', () => openSubView('audio'));
 document.getElementById('btnWinSettings').addEventListener('click', () => sendAction('openWinSettings'));
 document.getElementById('btnDockSettings').addEventListener('click', () => sendAction('openDockSettings'));
 document.getElementById('btnNativeQuick').addEventListener('click', () => sendAction('openNativeQuick'));
@@ -602,6 +709,10 @@ if (window.controlCenter) {
   }
   window.controlCenter.onVisible((v) => {
     cardEl.classList.toggle('in', Boolean(v));
+    if (!v) {
+      if (primaryBrightnessControl) primaryBrightnessControl.cancel();
+      for (const control of extraBrightnessControls.values()) control.cancel();
+    }
     if (v && activeSub) closeSubView();
   });
   window.controlCenter.onBackdrop((light) => document.body.classList.toggle('on-light', Boolean(light)));

@@ -133,14 +133,30 @@ body.light .island {
 .wx-ico {
   width: 34px;
   height: 34px;
-  border-radius: 50%;
+  border-radius: 10px;
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: #fff;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--island-accent, #07c160) 76%, #fff) 0%, var(--island-accent, #07c160) 100%);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--island-accent, #07c160) 44%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--island-accent, #07c160) 88%, #fff) 0%, var(--island-accent, #07c160) 60%, color-mix(in srgb, var(--island-accent, #07c160) 88%, #000) 100%);
+  box-shadow:
+    0 2px 8px color-mix(in srgb, var(--island-accent, #07c160) 36%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  overflow: hidden;
+}
+
+.wx-ico.has-img {
+  background: transparent;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+.wx-app-img {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  object-fit: contain;
+  display: block;
 }
 
 .meta {

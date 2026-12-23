@@ -107,3 +107,44 @@ test('settings schema validates themeMode and search exposes light/dark/auto com
   const lightHits = searchItems({ query: '> 白天' });
   assert.ok(lightHits.some((it) => it.actionId === 'theme:light'));
 });
+
+test('clipboard history preserves whitespace, skips blank-only strings, and supports remove()', () => {
+  const cb = createClipboardHistory({ maxItems: 5 });
+  assert.equal(cb.add('   \n\t  '), false);
+  assert.equal(cb.add('  keep indent  '), true);
+  assert.equal(cb.list()[0].text, '  keep indent  ');
+  const id = cb.list()[0].id;
+  assert.equal(cb.remove(id), true);
+  assert.equal(cb.size(), 0);
+});
+
+test('parseBluetoothDevices preserves hardware identities while merging same-device entries', () => {
+  const { parseBluetoothDevices } = require('../lib/control-center');
+  const list = parseBluetoothDevices([
+    { name: 'MX Master 3', containerId: 'same-device', instanceId: 'BTHENUM\\DEV_111', connected: true, battery: 80 },
+    { name: 'MX Master 3', containerId: 'same-device', instanceId: 'BTHLE\\DEV_222', connected: false, battery: null },
+  ]);
+  assert.equal(list.length, 1);
+  assert.deepEqual(list[0].instanceIds, ['BTHENUM\\DEV_111', 'BTHLE\\DEV_222']);
+  assert.equal(list[0].connected, true);
+});
+
+test('main.js fixes mediaEstimate crash, clearClipboard guard, and removes redundant clearCache timer', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  assert.equal(src.includes('mediaEstimate'), false);
+  assert.match(src, /ipcMain\.handle\('sysinfo-seek-media'/);
+  assert.equal(src.includes('clearCache()'), false);
+  assert.match(src, /case 'clearClipboard':[\s\S]{0,220}clipboard\.readText\(\)/);
+});
+
+test('main.js opens folders via unelevated desktop ShellExecute instead of spawning explorer.exe', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  assert.match(src, /function openFolderViaDesktopShell\(/);
+  assert.match(src, /isDirectoryPath\(targetPath\)/);
+  assert.match(src, /FindWindowSW\(\[ref\]0, \[ref\]0, 8, \[ref\]\$hwnd, 1\)/);
+  assert.match(src, /openFolderViaDesktopShell\(folderTarget, onErr\)/);
+});

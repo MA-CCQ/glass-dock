@@ -1,4 +1,4 @@
-param([int]$ParentPid = 0)
+﻿param([int]$ParentPid = 0)
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 
@@ -106,10 +106,12 @@ function Get-RadiosList {
 }
 
 function Get-WifiSsid {
+  $script:WifiInterfaceName = ''
   try {
     $lines = netsh wlan show interfaces 2>$null
     if (-not $lines) { return '' }
     foreach ($line in $lines) {
+      if ($line -match '^\s*(?:Name|名称)\s*:\s*(.+)$') { $script:WifiInterfaceName = $Matches[1].Trim() }
       if ($line -match '^\s*SSID\s*:\s*(.+)$') {
         $val = $Matches[1].Trim()
         if ($val -and $val -notmatch '^BSSID') { return $val }
@@ -118,6 +120,17 @@ function Get-WifiSsid {
   } catch {}
   return ''
 }
+function Get-WifiInfo([string]$ssid) {
+  try {
+    $adapters = @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.NetworkInterfaceType -eq [System.Net.NetworkInformation.NetworkInterfaceType]::Wireless80211 })
+    $adapter = $null
+    if ($script:WifiInterfaceName) { $adapter = $adapters | Where-Object { $_.Name -eq $script:WifiInterfaceName } | Select-Object -First 1 }
+    if (-not $adapter -and $adapters.Count -eq 1) { $adapter = $adapters[0] }
+    if (-not $adapter) { return $null }
+    $ips = @($adapter.GetIPProperties().UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork } | ForEach-Object { $_.Address.ToString() })
+    return @{ adapter = $adapter.Name; connected = [bool]($ssid -and $adapter.OperationalStatus -eq 'Up'); ipv4 = $ips; linkSpeedMbps = if ($adapter.OperationalStatus -eq 'Up' -and $adapter.Speed -gt 0) { [Math]::Round($adapter.Speed / 1000000) } else { $null } }
+  } catch { return $null }
+}
 
 function Get-BrightnessState {
   $list = @()
@@ -125,7 +138,7 @@ function Get-BrightnessState {
     $items = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop
     $idx = 1
     foreach ($b in @($items)) {
-      if ($null -eq $b) { continue }
+      if ($null -eq $b -or !$b.Active -or !$b.InstanceName) { continue }
       $inst = [string]$b.InstanceName
       $name = if ($idx -eq 1) { 'Built-in' } else { "Display $idx" }
       $list += @{
@@ -150,10 +163,10 @@ function Set-BrightnessValue([int]$pct, [string]$instanceName = '') {
     if ($instanceName) {
       $m = $methods | Where-Object { [string]$_.InstanceName -eq $instanceName } | Select-Object -First 1
     }
-    if (-not $m) { $m = $methods | Select-Object -First 1 }
+    else { $m = $methods | Select-Object -First 1 }
     if ($null -ne $m) {
-      Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{ Timeout = 1; Brightness = [byte]$clamped } | Out-Null
-      return $true
+      $outcome = Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{ Timeout = [uint32]1; Brightness = [byte]$clamped } -ErrorAction Stop
+      return ($outcome.ReturnValue -eq 0)
     }
   } catch {}
   return $false
@@ -201,6 +214,7 @@ function Get-FullState {
     hasWifi = [bool]$hasWifi
     wifiOn = [bool]$wifiOn
     wifiSsid = [string]$ssid
+    wifiInfo = if ($wifiOn) { Get-WifiInfo $ssid } else { $null }
     hasBluetooth = [bool]$hasBt
     bluetoothOn = [bool]$btOn
   }
@@ -225,6 +239,13 @@ while ($true) {
     switch ($cmd) {
       'state' {
         $result = Get-FullState
+      }
+      'audio' {
+        if (-not ('DewAudioDevices' -as [type])) {
+          . (Join-Path $PSScriptRoot 'audio-devices.ps1')
+        }
+        $result = [DewAudioDevices]::Run([string]$req.value.cmd, [string]$req.value.id, [int]$req.value.volume)
+        $ok = $result.ok
       }
       'setVolume' {
         $v = [int]$req.value

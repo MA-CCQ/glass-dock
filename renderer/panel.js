@@ -124,6 +124,7 @@ function buildLoupeDisplacementMap() {
 
 // ---------- iOS App Store 风格液态玻璃放大镜控制器 ----------
 const rmQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+const skipMotion = () => rmQuery.matches || document.documentElement.dataset.motion === 'off';
 
 const loupe = {
   active: false,
@@ -173,7 +174,7 @@ const loupe = {
     this.active = true;
     loupeEl.classList.add('active');
 
-    if (firstShow || snap || rmQuery.matches) {
+    if (firstShow || snap || skipMotion()) {
       this.cx = this.tx;
       this.cy = this.ty;
       this.vx = 0;
@@ -184,11 +185,9 @@ const loupe = {
     this.ensureLoop();
   },
 
-  updatePointer(el, clientX, clientY) {
-    if (!el) return;
+  updatePointer(tr, clientX, clientY) {
     // 只保留「表面高光随光标倾斜」：液滴本体固定在图标中心，不磁吸跟随光标，
     // 因此不会再出现黏着光标轻微晃动 / 左右摇摆的情况。
-    const tr = el.getBoundingClientRect();
     const relX = (clientX - (tr.left + tr.width / 2)) / TILE_REF_HALF;
     const relY = (clientY - (tr.top + tr.height / 2)) / TILE_REF_HALF;
     const lx = 50 + Math.max(-32, Math.min(32, relX * 28));
@@ -200,7 +199,7 @@ const loupe = {
   setPressed(down) {
     this.pressed = down;
     if (this.tile) this.tile.classList.toggle('pressed', down);
-    if (this.active && !rmQuery.matches) this.ensureLoop();
+    if (this.active && !skipMotion()) this.ensureLoop();
   },
 
   setKeyboardFocus(on) {
@@ -235,7 +234,7 @@ const loupe = {
     const c = this.tileCenter(this.tile);
     this.tx = c.x;
     this.ty = c.y;
-    if (rmQuery.matches) {
+    if (skipMotion()) {
       this.cx = this.tx;
       this.cy = this.ty;
       this.applyTransform(this.cx, this.cy, 1, 1);
@@ -261,17 +260,21 @@ const loupe = {
 
   ensureLoop() {
     if (this.raf) return;
-    const step = () => {
+    this.lastTs = 0;
+    const step = (ts) => {
       this.raf = 0;
       if (!this.active) return;
 
-      // 过阻尼收敛：无回弹、无拉伸形变，移动像被手轻轻推到位
+      // 基于真实帧间隔 dt 推进（基准 60Hz），统一 60 / 120 / 144Hz 手感并限制切后台恢复后的步长
+      const dt = this.lastTs ? Math.min(0.05, Math.max(0.004, (ts - this.lastTs) / 1000)) : (1 / 60);
+      this.lastTs = ts;
+      const scale = dt * 60;
       const stiffness = 0.34;
-      const damping = 0.42;
-      this.vx = (this.vx + (this.tx - this.cx) * stiffness) * damping;
-      this.vy = (this.vy + (this.ty - this.cy) * stiffness) * damping;
-      this.cx += this.vx;
-      this.cy += this.vy;
+      const damping = Math.pow(0.42, scale);
+      this.vx = (this.vx + (this.tx - this.cx) * stiffness * scale) * damping;
+      this.vy = (this.vy + (this.ty - this.cy) * stiffness * scale) * damping;
+      this.cx += this.vx * scale;
+      this.cy += this.vy * scale;
 
       const pressBoost = this.pressed ? 1.05 : 1.0;
 
@@ -290,6 +293,7 @@ const loupe = {
         this.cy = this.ty;
         this.vx = 0;
         this.vy = 0;
+        this.lastTs = 0;
         this.applyTransform(this.cx, this.cy, pressBoost, pressBoost);
       }
     };
@@ -315,6 +319,7 @@ function tilePickerRequest(btn, trigger) {
 function tile(item, onContext, isFresh = false, opts = null) {
   const btn = document.createElement('button');
   btn.className = isFresh ? 'tile fresh' : 'tile';
+  if (item.missing) btn.classList.add('is-missing');
   if (item.kind === 'folder' || item.kind === 'file') btn.classList.add('show-label');
   if (opts && opts.winRunning) btn.classList.add('win-running');
   if (opts && opts.winActive) btn.classList.add('win-active');
@@ -323,9 +328,9 @@ function tile(item, onContext, isFresh = false, opts = null) {
   btn.setAttribute('aria-label', `${item.name}（${KIND_LABEL[item.kind] || '项目'}${isFresh ? '，新建' : ''}）`);
   const icon = document.createElement('div');
   icon.className = 'icon';
-  if (item.kind === 'folder') {
+  if (item.kind === 'folder' && !item.icon) {
     icon.innerHTML = FOLDER_SVG;
-  } else if (item.kind === 'recyclebin' || /^shell:recyclebinfolder$/i.test(item.path || '')) {
+  } else if (!item.icon && (item.kind === 'recyclebin' || /^shell:recyclebinfolder$/i.test(item.path || ''))) {
     icon.innerHTML = RECYCLE_BIN_SVG;
   } else if (item.icon) {
     const img = document.createElement('img');
@@ -373,18 +378,12 @@ function tile(item, onContext, isFresh = false, opts = null) {
       active.blur();
     }
     loupe.setKeyboardFocus(false);
-    loupe.updatePointer(btn, e.clientX, e.clientY);
     loupe.attach(btn);
     if (btn._winIds && btn._winIds.length > 1 && btn._pickerKey && window.dock.hoverWindowPicker) {
       window.dock.hoverWindowPicker(tilePickerRequest(btn, 'hover'));
     } else if (window.dock.leaveWindowPicker) {
       window.dock.leaveWindowPicker('');
     }
-  });
-  btn.addEventListener('pointermove', (e) => {
-    kbModality = false;
-    loupe.setKeyboardFocus(false);
-    loupe.updatePointer(btn, e.clientX, e.clientY);
   });
   btn.addEventListener('pointerdown', (e) => {
     kbModality = false;
@@ -441,6 +440,7 @@ function tile(item, onContext, isFresh = false, opts = null) {
   btn._onContext = onContext;
   btn._baseTitle = item.name;
   btn._itemPath = item.path || '';
+  btn._itemKind = item.kind;
   btn._pinId = item.id || '';
   if (opts && opts.dragRole) {
     btn._dragRole = opts.dragRole;
@@ -448,6 +448,25 @@ function tile(item, onContext, isFresh = false, opts = null) {
   }
   return btn;
 }
+
+const dockCollapsedGroups = new Set();
+let dockNoticeTimer;
+function showDockNotice(message) {
+  showDragHint(message); announceDock(message); clearTimeout(dockNoticeTimer);
+  dockNoticeTimer = setTimeout(() => showDragHint(''), 4500);
+}
+if (window.dock.onNotice) window.dock.onNotice(showDockNotice);
+if (window.dock.onLaunch) window.dock.onLaunch(({ path, pending }) => {
+  document.querySelectorAll('.tile').forEach((el) => { if (el._itemPath === path) { el.classList.toggle('is-launching', pending); el.setAttribute('aria-busy', String(pending)); } });
+  if (pending) showDockNotice('正在启动…');
+});
+if (window.dock.onEdit) window.dock.onEdit((data) => {
+  const editor = document.getElementById('dockEditor'); const input = document.getElementById('dockEditorInput');
+  if (editor.open) editor.close();
+  document.getElementById('dockEditorLabel').textContent = data.title; input.value = data.value || '';
+  editor.onclose = () => { if (editor.returnValue === 'save') window.dock.saveEdit({ id: data.id, field: data.field, value: input.value }); };
+  editor.returnValue = ''; editor.showModal(); input.select();
+});
 
 // 同步常用图标原位运行指示点 + 数量角标
 function applyPinRunningStates(pinsRunning = {}) {
@@ -459,6 +478,7 @@ function applyPinRunningStates(pinsRunning = {}) {
     el._windows = r && Array.isArray(r.windows) ? r.windows : [];
     el._pickerKey = `pin:${idx}`;
     el.classList.toggle('win-running', Boolean(r));
+    if (r) { el.classList.remove('is-launching'); el.setAttribute('aria-busy', 'false'); }
     el.classList.toggle('win-active', Boolean(r && r.active));
     el.classList.toggle('win-minimized', Boolean(r && r.minimized));
     el.title = r && r.title ? r.title : (el._baseTitle || '');
@@ -587,6 +607,16 @@ function render(state) {
     pinsEl.appendChild(e);
   }
   applyPinRunningStates((lastWindowsPayload && lastWindowsPayload.pinsRunning) || {});
+  const groups = new Map();
+  const pinMembers = Array.from(pinsEl.querySelectorAll('.tile'));
+  state.pins.forEach((p, i) => { if (p.group) { if (!groups.has(p.group)) groups.set(p.group, []); groups.get(p.group).push(pinMembers[i]); } });
+  for (const name of dockCollapsedGroups) if (!groups.has(name)) dockCollapsedGroups.delete(name);
+  for (const [name, members] of groups) {
+    const toggle = document.createElement('button'); toggle.className = 'pin-group-toggle'; toggle.textContent = `${name} · ${members.length}`;
+    const apply = () => { const expanded = !dockCollapsedGroups.has(name); toggle.setAttribute('aria-expanded', String(expanded)); members.forEach((el) => { el.hidden = !expanded; }); requestAnimationFrame(updateScrollChrome); };
+    toggle.addEventListener('click', () => { if (dockCollapsedGroups.has(name)) dockCollapsedGroups.delete(name); else dockCollapsedGroups.add(name); apply(); });
+    pinsEl.insertBefore(toggle, members[0]); apply();
+  }
 
   const fresh = new Set();
   if (seen) state.desk.forEach((d) => !seen.has(d.path) && fresh.add(d.path));
@@ -601,6 +631,12 @@ function render(state) {
     e.className = 'empty';
     e.textContent = '桌面很干净';
     deskEl.appendChild(e);
+  }
+  const recentEl = document.getElementById('recent');
+  if (recentEl) {
+    const recent = state.recent || [];
+    document.getElementById('recentGroup').classList.toggle('hidden', !recent.length);
+    recentEl.replaceChildren(...recent.map((p) => tile(p, () => window.dock.context({ type: 'recent', path: p.path }))));
   }
   if (fresh.size && dockTrackEl) {
     dockTrackEl.scrollLeft = dockTrackEl.scrollWidth;
@@ -624,29 +660,49 @@ window.addEventListener('blur', () => { loupe.setPressed(false); clearTileFocus(
 // 整个底栏任意位置：鼠标竖向滚轮 / 触控板双指横向或竖向滑动 → 统一丝滑横向滚动
 let wheelTarget = 0;
 let wheelRaf = 0;
+let wheelLastTs = 0;
 function stopWheelAnim() {
   if (wheelRaf) {
     cancelAnimationFrame(wheelRaf);
     wheelRaf = 0;
   }
+  wheelLastTs = 0;
 }
-function animateWheelScroll() {
+function animateWheelScroll(ts) {
   wheelRaf = 0;
   if (!dockTrackEl) return;
   const maxScroll = Math.max(0, dockTrackEl.scrollWidth - dockTrackEl.clientWidth);
   wheelTarget = Math.max(0, Math.min(maxScroll, wheelTarget));
   const diff = wheelTarget - dockTrackEl.scrollLeft;
-  if (Math.abs(diff) < 0.6 || rmQuery.matches) {
+  if (Math.abs(diff) < 0.6 || skipMotion()) {
     dockTrackEl.scrollLeft = wheelTarget;
+    wheelLastTs = 0;
     updateScrollChrome();
     return;
   }
-  dockTrackEl.scrollLeft += diff * 0.28;
+  const dt = wheelLastTs && ts ? Math.min(0.05, Math.max(0.004, (ts - wheelLastTs) / 1000)) : (1 / 60);
+  wheelLastTs = ts || 0;
+  const factor = 1 - Math.pow(1 - 0.28, dt * 60);
+  const previous = dockTrackEl.scrollLeft;
+  dockTrackEl.scrollLeft += diff * factor;
+  // Fractional scroll steps can round back to the same pixel on high refresh displays.
+  if (previous === dockTrackEl.scrollLeft) {
+    dockTrackEl.scrollLeft = wheelTarget;
+    wheelLastTs = 0;
+    updateScrollChrome();
+    return;
+  }
   updateScrollChrome();
   wheelRaf = requestAnimationFrame(animateWheelScroll);
 }
 
 shellEl.addEventListener('wheel', (e) => {
+  const hit = e.target.closest && e.target.closest('.tile');
+  if (hit && hit._winIds && hit._winIds.length > 1 && Math.abs(e.deltaY) > Math.abs(e.deltaX) && !e.shiftKey && window.dock.cycleWindow) {
+    e.preventDefault();
+    if (!hit._lastWheel || performance.now() - hit._lastWheel > 220) { hit._lastWheel = performance.now(); window.dock.cycleWindow(hit._winIds, Math.sign(e.deltaY)); }
+    return;
+  }
   if (!dockTrackEl) return;
   const maxScroll = dockTrackEl.scrollWidth - dockTrackEl.clientWidth;
   if (maxScroll <= 2) return;
@@ -659,7 +715,7 @@ shellEl.addEventListener('wheel', (e) => {
   e.preventDefault();
 
   // 触控板精细小增量直接 1:1 跟随；鼠标离散滚轮刻度走顺滑缓动
-  const isDiscreteWheel = Math.abs(dx) < 1 && Math.abs(dy) >= 40 && !rmQuery.matches;
+  const isDiscreteWheel = Math.abs(dx) < 1 && Math.abs(dy) >= 40 && !skipMotion();
   if (isDiscreteWheel) {
     if (!wheelRaf) wheelTarget = dockTrackEl.scrollLeft;
     wheelTarget = Math.max(0, Math.min(maxScroll, wheelTarget + delta * 1.05));
@@ -791,7 +847,7 @@ function flipMoveTile(container, item, refNode) {
   } else {
     container.appendChild(item);
   }
-  if (rmQuery.matches) return;
+  if (skipMotion()) return;
   for (const el of siblings) {
     const prev = beforeRects.get(el);
     const next = el.getBoundingClientRect();
@@ -891,6 +947,7 @@ if (shellEl) {
     if (e.button !== 0 || activePinDrag) return;
     const hitTile = e.target && typeof e.target.closest === 'function' ? e.target.closest('.tile') : null;
     if (!hitTile || (hitTile._dragRole !== 'pin' && hitTile._dragRole !== 'desk')) return;
+    if (dockCollapsedGroups.size) { showDockNotice('展开所有分组后可拖动排序'); return; }
     activePinDrag = {
       pointerId: e.pointerId,
       tile: hitTile,
@@ -910,6 +967,7 @@ if (shellEl) {
     };
   });
 
+  let dragVisualRaf = 0;
   window.addEventListener('pointermove', (e) => {
     if (!activePinDrag || activePinDrag.pointerId !== e.pointerId) return;
     const st = activePinDrag;
@@ -926,13 +984,19 @@ if (shellEl) {
       try { if (typeof st.tile.setPointerCapture === 'function') st.tile.setPointerCapture(e.pointerId); } catch {}
       startDragAutoScroll(st);
     }
-    updateActiveDragVisual(st);
+    if (!dragVisualRaf) {
+      dragVisualRaf = requestAnimationFrame(() => {
+        dragVisualRaf = 0;
+        if (activePinDrag === st && st.started) updateActiveDragVisual(st);
+      });
+    }
   });
 
   const finishTileDrag = (e, cancelled = false) => {
     if (!activePinDrag || activePinDrag.pointerId !== e.pointerId) return;
     const st = activePinDrag;
     activePinDrag = null;
+    if (dragVisualRaf) { cancelAnimationFrame(dragVisualRaf); dragVisualRaf = 0; }
     if (st.autoScrollRaf) cancelAnimationFrame(st.autoScrollRaf);
     document.body.classList.remove('dock-reordering');
     clearDropMarker();
@@ -966,7 +1030,6 @@ if (shellEl) {
       const pinTiles = Array.from(pinsEl.querySelectorAll('.tile'));
       const beforeTile = pinTiles[st.slot.insertBeforeIndex] || null;
       window.dock.pinPaths([st.itemPath], st.slot.insertBeforeIndex, beforeTile ? beforeTile._pinId || '' : '');
-      announceDock(`已固定 ${st.tile._baseTitle || ''} 到常用`);
     }
   };
   window.addEventListener('pointerup', (e) => finishTileDrag(e, false));
@@ -977,6 +1040,9 @@ if (shellEl) {
   shellEl.addEventListener('dragenter', (e) => {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
     e.preventDefault();
+    dockCollapsedGroups.clear();
+    pinsEl.querySelectorAll('.tile').forEach((el) => { el.hidden = false; });
+    pinsEl.querySelectorAll('.pin-group-toggle').forEach((el) => el.setAttribute('aria-expanded', 'true'));
     fileDropDepth += 1;
     shellEl.classList.add('file-drop-active');
     showDragHint('松开固定到 Dock', false);
@@ -984,6 +1050,12 @@ if (shellEl) {
   shellEl.addEventListener('dragover', (e) => {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
     e.preventDefault();
+    const app = e.target.closest && e.target.closest('.tile');
+    shellEl.querySelectorAll('.file-open-target').forEach((el) => el.classList.remove('file-open-target'));
+    if (e.altKey && app && app._itemKind === 'app') {
+      clearDropMarker(); app.classList.add('file-open-target'); e.dataTransfer.dropEffect = 'copy'; showDragHint(`松开用「${app._baseTitle}」打开文件（Alt）`); return;
+    }
+    showDragHint('松开固定到 Dock；按住 Alt 拖到应用可打开文件');
     e.dataTransfer.dropEffect = 'copy';
     const slot = computePinDropSlot(e.clientX, -1);
     applyDropMarker(slot);
@@ -991,12 +1063,15 @@ if (shellEl) {
   shellEl.addEventListener('dragleave', () => {
     fileDropDepth = Math.max(0, fileDropDepth - 1);
     if (fileDropDepth === 0) {
+      shellEl.querySelectorAll('.file-open-target').forEach((el) => el.classList.remove('file-open-target'));
       shellEl.classList.remove('file-drop-active');
       clearDropMarker();
       showDragHint('');
     }
   });
   shellEl.addEventListener('drop', (e) => {
+    const app = e.target.closest && e.target.closest('.tile');
+    shellEl.querySelectorAll('.file-open-target').forEach((el) => el.classList.remove('file-open-target'));
     fileDropDepth = 0;
     shellEl.classList.remove('file-drop-active');
     clearDropMarker();
@@ -1008,12 +1083,16 @@ if (shellEl) {
       const p = window.dock.getPathForFile ? window.dock.getPathForFile(f) : (f.path || '');
       if (p) paths.push(p);
     }
+    if (e.altKey) {
+      if (app && app._itemKind === 'app' && window.dock.openFiles) window.dock.openFiles(app._itemPath, paths);
+      else showDockNotice('按住 Alt 时，请放到应用图标上打开文件');
+      return;
+    }
     if (paths.length && window.dock.pinPaths) {
       const slot = computePinDropSlot(e.clientX, -1);
       const pinTiles = Array.from(pinsEl.querySelectorAll('.tile'));
       const beforeTile = pinTiles[slot.insertBeforeIndex] || null;
       window.dock.pinPaths(paths, slot.insertBeforeIndex, beforeTile ? beforeTile._pinId || '' : '');
-      announceDock(`已固定 ${paths.length} 个项目到 Dock`);
     }
   });
 }
@@ -1027,7 +1106,7 @@ function stepScroll(dir) {
   const step = Math.max(220, Math.round(dockTrackEl.clientWidth * 0.55));
   const maxScroll = Math.max(0, dockTrackEl.scrollWidth - dockTrackEl.clientWidth);
   const target = Math.max(0, Math.min(maxScroll, dockTrackEl.scrollLeft + dir * step));
-  dockTrackEl.scrollTo({ left: target, behavior: rmQuery.matches ? 'auto' : 'smooth' });
+  dockTrackEl.scrollTo({ left: target, behavior: skipMotion() ? 'instant' : 'smooth' });
 }
 if (scrollLeftBtn) {
   scrollLeftBtn.addEventListener('pointerenter', () => loupe.detach());
@@ -1045,11 +1124,25 @@ if (typeof ResizeObserver !== 'undefined' && dockTrackEl) {
 }
 window.addEventListener('resize', updateScrollChrome);
 
-// 光标环境光斑（换算为 .shell 内部坐标）
-shellEl.addEventListener('mousemove', (e) => {
-  const sr = shellEl.getBoundingClientRect();
-  shellEl.style.setProperty('--mx', `${e.clientX - sr.left}px`);
-  shellEl.style.setProperty('--my', `${e.clientY - sr.top}px`);
+// One geometry read phase per frame for the shell highlight and the magnifier.
+let pointerFrame = 0, pointerX = 0, pointerY = 0;
+shellEl.addEventListener('pointermove', (e) => {
+  kbModality = false;
+  if (skipMotion()) return;
+  pointerX = e.clientX;
+  pointerY = e.clientY;
+  if (pointerFrame) return;
+  pointerFrame = requestAnimationFrame(() => {
+    pointerFrame = 0;
+    const sr = shellEl.getBoundingClientRect();
+    const tr = loupe.active && loupe.tile?.isConnected ? loupe.tile.getBoundingClientRect() : null;
+    shellEl.style.setProperty('--mx', (pointerX - sr.left) + 'px');
+    shellEl.style.setProperty('--my', (pointerY - sr.top) + 'px');
+    if (tr) {
+      loupe.setKeyboardFocus(false);
+      loupe.updatePointer(tr, pointerX, pointerY);
+    }
+  });
 });
 
 // 空白处右键 → 设置菜单
@@ -1060,6 +1153,7 @@ document.addEventListener('contextmenu', (e) => {
 
 // 完整键盘导航（方向键移动时，液态放大镜同样跟随滑移）
 document.addEventListener('keydown', (e) => {
+  if (document.getElementById('dockEditor')?.open) return;
   if (e.key === 'Escape') {
     if (activePinDrag && activePinDrag.started) {
       e.preventDefault();
@@ -1070,7 +1164,7 @@ document.addEventListener('keydown', (e) => {
     window.dock.hide();
     return;
   }
-  const tiles = Array.from(document.querySelectorAll('.tile'));
+  const tiles = Array.from(document.querySelectorAll('.tile')).filter((el) => !el.hidden);
   if (!tiles.length) return;
   const idx = tiles.indexOf(document.activeElement);
 
@@ -1221,6 +1315,9 @@ if (window.dock.onWindows) window.dock.onWindows(renderRunning);
 window.dock.onVisible((v) => {
   shellEl.classList.toggle('in', v);
   if (!v) {
+    stopWheelAnim();
+    if (pointerFrame) cancelAnimationFrame(pointerFrame);
+    pointerFrame = 0;
     clearTileFocus();
     loupe.detach();
   } else {
@@ -1242,6 +1339,7 @@ if (window.dock.onBackdropImage) {
 if (window.dock.onAppearance) {
   window.dock.onAppearance((a) => {
     if (!a) return;
+    window.applyGlassTokens?.(a);
     if (typeof a.magnifierEnabled === 'boolean') {
       magnifierEnabled = a.magnifierEnabled;
       if (!magnifierEnabled) loupe.detach();

@@ -13,6 +13,7 @@
       <button data-page="bars" aria-current="page"><i>▤</i>顶部栏与底栏</button>
       <button data-page="appearance"><i>✦</i>外观与交互</button>
       <button data-page="focus"><i>◐</i>专注与快捷键</button>
+      <button data-page="scenesPage"><i>◫</i>使用场景</button>
       <button data-page="tray"><i>⊞</i>托盘与桌面</button>
       <button data-page="general"><i>⚙</i>启动与更新</button>
     </nav>
@@ -23,7 +24,7 @@
       <h1>顶部栏与底栏</h1>
       <div class="group">
         <label>显示顶部栏<input type="checkbox" id="topbarEnabled"></label>
-        <label><span>顶栏信息密度<small>窄屏推荐使用「精简」，大屏可开启「完整」。</small></span>
+        <label><span>顶栏信息密度</span>
           <select id="topbarDensity">
             <option value="compact">精简</option>
             <option value="standard">标准</option>
@@ -36,13 +37,19 @@
         <div id="excluded"></div>
       </div>
       <p>选择“窗口后方”或“仅桌面显示”后，鼠标碰到屏幕顶部中央可临时呼出。</p>
+      <h2>顶部栏模块</h2>
+      <div class="group">
+        <label><span>空闲时收缩<small>离开 3 秒后收起次要项。</small></span><input type="checkbox" id="topbarAutoCollapse"></label>
+        <div id="topbarModulesEditor"></div>
+      </div>
+      <p>拖动下方模块可排序，也可使用上下按钮。顶部栏按住 Alt 拖动模块同样可排序；密度设置仍决定详细信息的展示。</p>
       <div class="group">
         <label>启用底栏<input type="checkbox" id="dockEnabled"></label>
         <label><span>底栏智能常驻<small>窗口遮挡时自动收起，关闭后触底呼出。</small></span><input type="checkbox" id="dockAlwaysVisible"></label>
       </div>
       <h2>多显示器</h2>
       <div class="group">
-        <label><span>显示位置<small>可固定在主屏、指定显示器，或自动跟随鼠标所在屏幕。</small></span>
+        <label><span>显示位置</span>
           <select id="displayMode">
             <option value="primary">主显示器</option>
             <option value="follow-cursor">跟随鼠标所在屏</option>
@@ -59,6 +66,8 @@
       <div class="group">
         <div id="notifyAppsGrid" class="notify-grid"></div>
         <div id="notifyCustomList"></div>
+        <label><span>隐藏消息预览<small>灵动岛仅显示应用名称，不显示通知标题与正文。</small></span><input type="checkbox" id="notifyPrivacy"></label>
+        <label><span>连续提醒合并<small>短时内同应用提醒合并。</small></span><select id="notifyMergeWindowMs"><option value="0">立即显示</option><option value="800">0.8 秒内合并</option><option value="2000">2 秒内合并</option><option value="5000">5 秒内合并</option></select></label>
         <div class="row notify-add-row">
           <input type="text" id="notifyCustomExe" data-manual placeholder="进程名，如 Yuanbao.exe" autocomplete="off" spellcheck="false">
           <input type="text" id="notifyCustomName" data-manual placeholder="显示名（可选）" autocomplete="off" spellcheck="false">
@@ -89,7 +98,7 @@
           </select>
         </label>
         <div class="row">
-          <span>强调色<small>应用于聚焦外环、活动指示条与高亮按钮。</small></span>
+          <span>强调色</span>
           <div id="accentSwatches" class="swatches" role="radiogroup" aria-label="选择强调色"></div>
         </div>
       </div>
@@ -125,10 +134,36 @@
       <p>建议直接安装上述社区 mod 以获得整块通透玻璃效果。将上方配色代码粘贴到 Start Menu Styler → Textual mode 的 WindhawkBlur 标签中，即可对齐 DewDock 任务栏质感。</p>
     </section>
 
+    <section id="scenesPage" hidden>
+      <h1>使用场景</h1>
+      <div class="group">
+        <label><span>默认场景<small id="sceneActive"></small></span><select id="sceneBase" data-manual></select></label>
+        <div class="row"><small>办公精简顶栏 · 演示隐藏预览 · 节能减动效 · 游戏全屏避让</small></div>
+      </div>
+      <h2>按前台应用切换</h2>
+      <div class="group">
+        <form id="sceneForm" class="row notify-add-row">
+          <input type="text" id="sceneApp" data-manual required maxlength="96" placeholder="程序名，如 Code.exe" aria-label="程序名">
+          <select id="sceneTarget" data-manual aria-label="使用场景"></select>
+          <button class="primary" type="submit">保存规则</button>
+        </form>
+        <div id="sceneRules"></div>
+      </div>
+      <p>切换到未配置的应用后，自动恢复默认场景。相同进程名共用一条规则。</p>
+      <h2>控制中心快捷入口</h2>
+      <div class="group">
+        <label>夜间模式设置<input type="checkbox" id="quickNight"></label>
+        <label>电源模式设置<input type="checkbox" id="quickPower"></label>
+        <label>屏幕截图<input type="checkbox" id="quickSnip"></label>
+      </div>
+    </section>
+
     <section id="focus" hidden>
       <h1>专注与快捷键</h1>
       <div class="group">
         <div class="row"><span>专注模式<small>隐藏两栏并静音日程提醒，再按快捷键恢复原来的组合。</small></span><button class="primary" data-action="focus">进入专注</button></div>
+        <div class="row notify-add-row"><span>定时专注</span><button data-minutes="25">25 分钟</button><button data-minutes="60">60 分钟</button>
+          <input id="focusLength" data-manual type="number" min="1" max="720" value="45" aria-label="专注分钟数" style="width:60px"><button id="beginFocus">开始</button></div>
         <label><span>长停留临时呼出底栏<small>在屏幕底边中央停留 1.5 秒，移开后收起。</small></span><input type="checkbox" id="focusPeek"></label>
       </div>
       <div class="section-head">
@@ -158,6 +193,7 @@
       <div class="group">
         <label>登录时自动启动<input type="checkbox" id="autoStart"></label>
         <div class="row"><span>管理员自启<small>单独使用 Windows 计划任务，需要系统授权。</small></span><button data-action="elevated">配置…</button></div>
+        <label><span>低内存模式（禁用 GPU）<small>重启生效。</small></span><input type="checkbox" id="lowMemoryMode"></label>
       </div>
       <h2>软件更新</h2>
       <div class="group">

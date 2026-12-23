@@ -299,8 +299,8 @@ body.on-light .scroll-nav.visible:hover {
   width: 24px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.72);
-  will-change: transform, width;
 }
+.scroll-track-bar.visible .scroll-track-thumb { will-change: transform, width; }
 body.on-light .scroll-track-bar { background: rgba(11, 15, 20, 0.14); }
 body.on-light .scroll-track-thumb { background: rgba(11, 15, 20, 0.56); }
 
@@ -386,7 +386,6 @@ body.on-light .win-badge {
   border: 0; background: transparent; color: inherit; font: inherit; cursor: default;
   border-radius: 18px; outline: none;
   transition: transform 0.30s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.20s ease;
-  will-change: transform;
 }
 .icon {
   position: relative;
@@ -478,10 +477,8 @@ body.on-light .win-badge {
   opacity: 0;
   overflow: hidden;
   transform-origin: center center;
-  will-change: transform, opacity;
-  /* 核心光学效果：SVG 凸镜边缘折射 + 轻微高饱和/清澈锐度 */
-  backdrop-filter: url(#loupe-refract) saturate(1.18) brightness(1.04) contrast(1.04);
-  -webkit-backdrop-filter: url(#loupe-refract) saturate(1.18) brightness(1.04) contrast(1.04);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   background: linear-gradient(
     168deg,
     var(--loupe-fill-top) 0%,
@@ -493,6 +490,10 @@ body.on-light .win-badge {
   transition: opacity 0.18s ease;
 }
 .loupe.active {
+  will-change: transform, opacity;
+  /* 核心光学效果：仅在悬停激活时启用 SVG 凸镜折射，避免闲置常驻 GPU 滤镜表面 */
+  backdrop-filter: url(#loupe-refract) saturate(1.18) brightness(1.04) contrast(1.04);
+  -webkit-backdrop-filter: url(#loupe-refract) saturate(1.18) brightness(1.04) contrast(1.04);
   opacity: 1;
 }
 /* 键盘导航聚焦时统一在液滴外缘呈现单层高亮环，避免内外双白边叠加 */
@@ -731,6 +732,22 @@ body[data-glass="vivid"].on-light .shell.has-backdrop::after {
 .tile.wx-bounce .icon {
   animation: wx-bounce 0.65s cubic-bezier(0.22, 1, 0.36, 1);
 }
+.tile[hidden] { display: none !important; }
+.tile.is-missing .icon { opacity: .45; filter: grayscale(1); }
+.tile.is-missing::after { content: "!"; position: absolute; top: 3px; right: 5px; color: #dd713d; font-size: 15px; font-weight: 700; }
+.tile.is-launching .icon { animation: dock-launch-pulse .8s ease-in-out infinite alternate; }
+.tile.file-open-target { outline: 2px solid #78b8ed; outline-offset: -2px; background: rgba(90,160,210,.2); }
+.pin-group-toggle { flex: 0 0 auto; max-width: 100px; min-height: 36px; align-self: center; border: 1px solid rgba(160,170,190,.28); border-radius: 12px; padding: 8px; background: rgba(150,160,180,.13); color: inherit; font: inherit; font-size: 11px; cursor: pointer; }
+.pin-group-toggle[aria-expanded="false"] { background: rgba(120,165,205,.25); }
+.dock-editor { width: min(420px, 80vw); border: 1px solid #9ca8ba; border-radius: 14px; background: #eef1f6; color: #202832; padding: 12px; }
+.dock-editor::backdrop { background: rgba(30,38,50,.25); }
+.dock-editor form { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
+.dock-editor label { grid-column: 1 / -1; font-size: 12px; }
+.dock-editor input { padding: 8px; border: 1px solid #aeb8c8; border-radius: 8px; font: inherit; width: 100%; box-sizing: border-box; }
+.dock-editor form > div { display: flex; justify-content: flex-end; gap: 8px; }
+.dock-editor button { padding: 6px 14px; border: 1px solid #b1bdcf; border-radius: 8px; cursor: pointer; }
+@keyframes dock-launch-pulse { from { opacity: .5; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .tile.is-launching .icon { animation: none; opacity: .65; } }
 @media (prefers-reduced-motion: reduce) {
   .wx-badge, .tile.wx-bounce .icon { animation: none !important; }
 }

@@ -57,6 +57,17 @@ test('parseSystemDetailsPayload ranks processes and computes network throughput 
   assert.ok(second.snapshot.topByCpu[0].cpuPct > 0);
 });
 
+test('snapshot separates committed private bytes from working set, and ignores reused PID cpu deltas', () => {
+  const processInfo = { pid: 321, name: 'app', privateBytes: 2 * 1048576, ws: 3 * 1048576 };
+  const prev = parseSystemDetailsPayload({procs:[{...processInfo, started:'638900000000000001',cpu:1}]},null,1000);
+  const curr = parseSystemDetailsPayload({procs:[{...processInfo, started:'638900000000000002',cpu:20}]},prev.nextState,3000);
+  const [proc] = curr.snapshot.processes;
+  assert.equal(proc.cpuPct,0);
+  assert.equal(proc.privateMB,2);
+  assert.equal(proc.memMB,3);
+  assert.equal(curr.snapshot.at,3000);
+});
+
 test('isVirtualNetworkAdapter filters VPN/tunnel/virtual adapters while keeping physical NICs', () => {
   assert.equal(isVirtualNetworkAdapter('WLAN', 'Intel(R) Wi-Fi 6E AX211 160MHz', 'Wireless80211'), false);
   assert.equal(isVirtualNetworkAdapter('以太网', 'Realtek PCIe GbE Family Controller', 'Ethernet'), false);

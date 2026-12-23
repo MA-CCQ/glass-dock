@@ -46,3 +46,8 @@ body[data-glass="vivid"] {
   --gd-glass-alpha-light: 0.90;
   --gd-rim-alpha: 0.92;
 }
+:root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after {
+  animation-duration: 1ms !important; animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important; scroll-behavior: auto !important;
+}
+:root[data-motion="short"] * { transition-duration: 90ms !important; }

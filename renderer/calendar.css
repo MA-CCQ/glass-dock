@@ -153,3 +153,14 @@ body.on-light .rem-time { color-scheme: light; }
   height: 28px; padding: 0 11px; border: 0; border-radius: 9px;
   background: var(--accent); color: #fff; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
 }
+.rem-options { display:flex;gap:5px;align-items:center;flex-wrap:wrap; }
+.rem-options input,.rem-options select {height:24px;min-width:0;max-width:120px;border:1px solid var(--border);border-radius:7px;color:var(--fg);background:var(--tile-bg);font:inherit;font-size:11px;padding:0 4px;color-scheme:dark;}
+body.on-light .rem-options input,body.on-light .rem-options select {color-scheme:light;}
+.calendar-status,.calendar-summary {font-size:11px;line-height:1.4;overflow-wrap:anywhere;flex-shrink:0;}
+.calendar-status {color:#fca5a5;}
+body.on-light .calendar-status {color:#b91c1c;}
+.calendar-status:empty {display:none;}
+.calendar-summary {color:var(--fg-dim);max-height:32px;overflow:auto;}
+.rem-edit,.rem-snooze {border:0;background:transparent;color:var(--fg-dim);font:inherit;font-size:10px;cursor:pointer;padding:2px;}
+.rem-date-label {font-size:10px;color:var(--fg-dim);padding:4px 3px 0;}
+.rem-form button:disabled,.rem-options button:disabled {opacity:.5;cursor:default;}

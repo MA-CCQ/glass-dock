@@ -3,6 +3,7 @@
   function applyGlassTokens(appearance) {
     if (!appearance || typeof appearance !== 'object') return;
     const root = document.documentElement;
+    root.dataset.motion = appearance.motion || 'normal';
     if (appearance.accent) root.style.setProperty('--gd-accent', appearance.accent);
     if (appearance.accentRgb) root.style.setProperty('--gd-accent-rgb', appearance.accentRgb);
     if (appearance.accentLight) root.style.setProperty('--gd-accent-light', appearance.accentLight);

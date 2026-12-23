@@ -237,7 +237,11 @@ test('main.js loadConfig migrates legacy explorer.exe Recycle Bin pin cleanly on
     './lib/windhawk-bridge': require('../lib/windhawk-bridge'),
   };
   const ctx = vm.createContext({
-    require: (id) => modules[id],
+    require: (id) => {
+      if (Object.prototype.hasOwnProperty.call(modules, id)) return modules[id];
+      if (/^\.\/lib\/[a-z0-9-]+$/.test(id)) return require(path.join(__dirname, '..', id));
+      throw new Error(`Unmocked module: ${id}`);
+    },
     __dirname: root,
     console: { warn() {} },
     process: { env: {}, argv: [], on() {} },

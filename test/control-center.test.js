@@ -74,8 +74,8 @@ SSID 3 : GuestOpen
 
 test('parseBluetoothDevices merges dual-mode Classic/BLE entries keeping connected status and battery', () => {
   const raw = [
-    { name: '麦麦鼠', connected: true, battery: null },
-    { name: '麦麦鼠', connected: false, battery: 87 },
+    { name: '麦麦鼠', containerId: 'mouse-container', connected: true, battery: null },
+    { name: '麦麦鼠', containerId: 'mouse-container', connected: false, battery: 87 },
     { name: 'K75Lite 5.0', connected: true, battery: 61 },
   ];
   const list = parseBluetoothDevices(raw);

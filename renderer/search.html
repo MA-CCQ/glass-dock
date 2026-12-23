@@ -22,15 +22,19 @@
           <path d="M13 13l4.2 4.2" />
         </svg>
         <label for="searchInput" class="sr-only">搜索应用、运行中窗口、桌面文件或指令</label>
-        <input id="searchInput" class="search-input" type="search" placeholder="搜索应用、窗口、桌面文件或快捷指令…" autocomplete="off" spellcheck="false" autofocus />
+        <input id="searchInput" class="search-input" type="search" placeholder="搜索…" autocomplete="off" spellcheck="false" autofocus />
         <kbd class="esc-kbd">ESC</kbd>
       </div>
 
       <div id="resultList" class="result-list" role="listbox" aria-label="搜索结果"></div>
+      <section id="itemTools" class="item-tools" aria-label="所选项目操作" hidden></section>
+      <div id="searchStatus" class="search-status" role="status" aria-live="polite"></div>
       <footer class="footer">
+        <button id="searchSettings" type="button" title="打开 DewDock 设置">设置</button>
+        <button id="clipboardPause" type="button">暂停剪贴板</button>
         <span>↑↓ 选择</span>
         <span>Enter 打开</span>
-        <span>Esc 关闭</span>
+        <span>Tab 操作</span>
       </footer>
     </div>
   </div>

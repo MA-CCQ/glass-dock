@@ -18,7 +18,7 @@
 
       <div class="pill-content">
         <!-- 常驻精简核心区：律动条 + 时间/星期 + 输入法 + 电量 -->
-        <button id="btnClock" class="clock-btn" title="点击展开月历与日程 · Shift+点击打开系统通知 (Win+N)">
+        <button id="btnClock" class="clock-btn" title="日历">
           <span id="eqBars" class="eq-bars paused" aria-hidden="true">
             <span></span><span></span><span></span><span></span>
           </span>
@@ -30,14 +30,34 @@
 
         <span id="imeBadge" class="ime-badge" title="当前输入法状态">中</span>
 
-        <button id="wxAlert" class="wx-alert" type="button" title="微信有新消息（点击查看）" aria-label="微信新消息" aria-hidden="true">
-          <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <path d="M8.5 3.5c-3.3 0-6 2.2-6 4.9 0 1.5.8 2.9 2.2 3.8l-.5 2 2.1-1.1c.7.2 1.4.3 2.2.3h.4c-.2-.5-.3-1-.3-1.6 0-2.5 2.4-4.5 5.4-4.5h.4C13.9 5 11.4 3.5 8.5 3.5zM14 8.2c-2.5 0-4.5 1.7-4.5 3.7s2 3.7 4.5 3.7c.6 0 1.1-.1 1.6-.2l1.6.8-.4-1.5c1-.7 1.7-1.7 1.7-2.8 0-2-2-3.7-4.5-3.7z"/>
+        <button id="wxAlert" class="wx-alert" type="button" title="新消息" aria-label="微信新消息" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <defs>
+              <mask id="tbWxMask">
+                <rect width="24" height="24" fill="#fff"/>
+                <circle cx="7.12" cy="8.25" r="0.98" fill="#000"/>
+                <circle cx="11.92" cy="8.25" r="0.98" fill="#000"/>
+                <ellipse cx="15.72" cy="14.55" rx="6.25" ry="5.15" fill="#000"/>
+              </mask>
+              <mask id="tbWxFrontMask">
+                <rect width="24" height="24" fill="#fff"/>
+                <circle cx="13.92" cy="13.35" r="0.82" fill="#000"/>
+                <circle cx="17.52" cy="13.35" r="0.82" fill="#000"/>
+              </mask>
+            </defs>
+            <g mask="url(#tbWxMask)">
+              <ellipse cx="9.52" cy="9.65" rx="6.7" ry="5.4"/>
+              <path d="M5.4 13.4L4.7 16.2L8.0 14.5Z" stroke="currentColor" stroke-width="0.6" stroke-linejoin="round"/>
+            </g>
+            <g mask="url(#tbWxFrontMask)">
+              <ellipse cx="15.72" cy="14.55" rx="5.45" ry="4.45"/>
+              <path d="M17.2 18.2L19.45 19.85L18.9 17.1Z" stroke="currentColor" stroke-width="0.55" stroke-linejoin="round"/>
+            </g>
           </svg>
           <span id="wxAlertCount" class="wx-alert-count">1</span>
         </button>
 
-        <button id="batGroup" class="bat-group hidden" title="电池电量（点击打开控制中心）" aria-label="电池电量">
+        <button id="batGroup" class="bat-group hidden" title="电池" aria-label="电池电量">
           <span class="bat-shell">
             <span id="batFill" class="bat-fill"></span>
           </span>
@@ -48,7 +68,7 @@
         <div id="islandDrawer" class="island-drawer" aria-label="展开控制区">
           <span class="sep"></span>
 
-          <button id="mediaMarquee" class="media-marquee empty" type="button" title="点击查看正在播放详情">
+          <button id="mediaMarquee" class="media-marquee empty" type="button" title="媒体详情">
             <img id="mediaCover" class="media-cover hidden" alt="" />
             <span class="media-viewport">
               <span id="mediaTrack" class="media-track">
@@ -73,17 +93,17 @@
 
           <span class="sep"></span>
 
-          <button id="cpuStat" class="cpu-stat mem-stat" type="button" title="CPU 实时占用（点击查看系统与进程详情）">CPU --%</button>
+          <button id="cpuStat" class="cpu-stat mem-stat" type="button" title="系统详情">CPU --%</button>
 
-          <button id="memStat" class="cpu-stat mem-stat" type="button" title="内存占用（点击查看详情 · Shift+点击打开任务管理器）">内存 --%</button>
+          <button id="memStat" class="cpu-stat mem-stat" type="button" title="内存详情">内存 --%</button>
 
-          <button id="btnTray" class="icon-btn tray-btn" title="系统托盘图标（微信 / FlClash / 蓝牙等）" aria-label="展开系统托盘">
+          <button id="btnTray" class="icon-btn tray-btn" title="后台托盘" aria-label="展开系统托盘">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M5.5 12.2L10 7.7l4.5 4.5" />
             </svg>
           </button>
 
-          <button id="btnVol" class="icon-btn" title="左键打开控制中心 · 滚轮调音量 · 右键静音" aria-label="音量与控制中心">
+          <button id="btnVol" class="icon-btn" title="音量" aria-label="音量与控制中心">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="9.5 5 5.5 8.2 2.8 8.2 2.8 11.8 5.5 11.8 9.5 15 9.5 5" fill="currentColor" />
               <path d="M12.8 7.5a3.8 3.8 0 0 1 0 5" />
@@ -91,7 +111,7 @@
             </svg>
           </button>
 
-          <button id="btnQuick" class="icon-btn" data-net="wifi" title="Wi-Fi / 蓝牙 / 控制中心" aria-label="控制中心">
+          <button id="btnQuick" class="icon-btn" data-net="wifi" title="控制中心" aria-label="控制中心">
             <svg class="net-wifi" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
               <path d="M3.2 8.2a9.6 9.6 0 0 1 13.6 0" />
               <path d="M6.2 11.4a5.4 5.4 0 0 1 7.6 0" />
@@ -128,14 +148,14 @@
             </svg>
           </button>
 
-          <button id="btnDock" class="icon-btn dock-btn" title="展开 / 收起 DewDock (Alt+Q)" aria-label="切换底部 Dock">
+          <button id="btnDock" class="icon-btn dock-btn" title="底栏" aria-label="切换底部 Dock">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true">
               <rect x="2.5" y="4" width="15" height="12" rx="3" />
               <path d="M6 12.8h8" stroke-linecap="round" stroke-width="2" />
             </svg>
           </button>
 
-          <button id="btnTaskbar" class="icon-btn taskbar-btn" title="隐藏 / 恢复 Windows 原生任务栏" aria-label="切换原生任务栏">
+          <button id="btnTaskbar" class="icon-btn taskbar-btn" title="原生任务栏" aria-label="切换原生任务栏">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true">
               <rect x="2.5" y="3.5" width="15" height="13" rx="2.5" />
               <path d="M2.5 13h15" />
@@ -148,6 +168,7 @@
     </div>
 
   </div>
+  <div id="controlFeedback" class="control-feedback" role="status" aria-live="polite" hidden></div>
   <script src="theme-apply.js"></script>
   <script src="topbar.js"></script>
 </body>

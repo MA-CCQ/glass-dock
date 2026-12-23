@@ -13,6 +13,12 @@ contextBridge.exposeInMainWorld('dock', {
   reorderPin: (fromOrReq, toIndex) => ipcRenderer.send('pin-reorder', typeof fromOrReq === 'object' && fromOrReq ? fromOrReq : { fromIndex: fromOrReq, toIndex }),
   unpinPin: (ref) => ipcRenderer.send('pin-unpin', ref),
   pinPaths: (paths, insertIndex, beforePinId) => ipcRenderer.send('pin-drop-files', { paths, insertIndex, beforePinId }),
+  cycleWindow: (ids, direction) => ipcRenderer.send('dock-cycle-window', { ids, direction }),
+  openFiles: (target, paths) => ipcRenderer.send('dock-open-files', { target, paths }),
+  saveEdit: (req) => ipcRenderer.send('dock-edit-save', req),
+  onEdit: (cb) => ipcRenderer.on('dock-edit', (_e, data) => cb(data)),
+  onNotice: (cb) => ipcRenderer.on('dock-notice', (_e, message) => cb(message)),
+  onLaunch: (cb) => ipcRenderer.on('dock-launch', (_e, data) => cb(data)),
   getPathForFile: (file) => {
     try { return webUtils && typeof webUtils.getPathForFile === 'function' ? webUtils.getPathForFile(file) : (file && file.path) || ''; } catch { return ''; }
   },
@@ -34,6 +40,9 @@ contextBridge.exposeInMainWorld('topbar', {
   action: (name) => ipcRenderer.send('topbar-action', name),
   reportRects: (rects) => ipcRenderer.send('topbar-rects', rects),
   context: (pos) => ipcRenderer.send('topbar-context', pos),
+  saveModules: (modules) => ipcRenderer.send('topbar-modules', modules),
+  onFeedback: (cb) => ipcRenderer.on('topbar-feedback', (_e, payload) => cb(payload)),
+  onHover: (cb) => ipcRenderer.on('topbar-hover', (_e, v) => cb(Boolean(v))),
   onStatus: (cb) => ipcRenderer.on('topbar-status', (_e, s) => cb(s)),
   onBackdrop: (cb) => ipcRenderer.on('topbar-backdrop', (_e, light) => cb(light)),
   onBackdropImage: (cb) => ipcRenderer.on('topbar-backdrop-image', (_e, url) => cb(url)),
@@ -60,6 +69,7 @@ contextBridge.exposeInMainWorld('winPicker', {
   hide: (opts) => ipcRenderer.send('win-picker-hide', opts),
   onData: (cb) => ipcRenderer.on('win-picker-data', (_e, d) => cb(d)),
   onThumbs: (cb) => ipcRenderer.on('win-picker-thumbs', (_e, map) => cb(map)),
+  onClosePending: (cb) => ipcRenderer.on('win-picker-close-pending', (_e, id) => cb(id)),
   onVisible: (cb) => ipcRenderer.on('win-picker-visible', (_e, v) => cb(v)),
   onBackdrop: (cb) => ipcRenderer.on('win-picker-backdrop', (_e, light) => cb(light)),
   onBackdropImage: (cb) => ipcRenderer.on('win-picker-backdrop-image', (_e, url) => cb(url)),
@@ -68,8 +78,10 @@ contextBridge.exposeInMainWorld('winPicker', {
 contextBridge.exposeInMainWorld('sysinfo', {
   getData: () => ipcRenderer.invoke('sysinfo-get-data'),
   action: (name) => ipcRenderer.send('sysinfo-action', name),
-  killProcess: (pid, name) => ipcRenderer.invoke('sysinfo-kill-process', { pid, name }),
-  seekMedia: (positionSec) => ipcRenderer.send('sysinfo-seek-media', positionSec),
+  killProcess: (pid, name, started) => ipcRenderer.invoke('sysinfo-kill-process', { pid, name, started }),
+  seekMedia: (positionSec, sessionId) => ipcRenderer.invoke('sysinfo-seek-media', positionSec, sessionId),
+  mediaCommand: (op, sessionId) => ipcRenderer.invoke('sysinfo-media-command', op, sessionId),
+  loadLyrics: (sessionId) => ipcRenderer.invoke('sysinfo-load-lyrics', sessionId),
   hide: () => ipcRenderer.send('sysinfo-hide'),
   onData: (cb) => ipcRenderer.on('sysinfo-data', (_e, d) => cb(d)),
   onVisible: (cb) => ipcRenderer.on('sysinfo-visible', (_e, v) => cb(v)),
@@ -81,8 +93,11 @@ contextBridge.exposeInMainWorld('sysinfo', {
 contextBridge.exposeInMainWorld('calendarPopup', {
   getData: () => ipcRenderer.invoke('calendar-get-data'),
   addReminder: (item) => ipcRenderer.invoke('calendar-add-reminder', item),
-  toggleReminder: (id) => ipcRenderer.invoke('calendar-toggle-reminder', id),
+  toggleReminder: (id, dateKey) => ipcRenderer.invoke('calendar-toggle-reminder', id, dateKey),
   deleteReminder: (id) => ipcRenderer.invoke('calendar-delete-reminder', id),
+  editReminder: (id, patch) => ipcRenderer.invoke('calendar-edit-reminder', id, patch),
+  snoozeReminder: (id, dateKey) => ipcRenderer.invoke('calendar-snooze-reminder', id, dateKey),
+  undo: () => ipcRenderer.invoke('calendar-undo'),
   action: (name) => ipcRenderer.send('calendar-action', name),
   hide: () => ipcRenderer.send('calendar-hide'),
   onData: (cb) => ipcRenderer.on('calendar-data', (_e, d) => cb(d)),
@@ -93,9 +108,11 @@ contextBridge.exposeInMainWorld('calendarPopup', {
 });
 
 contextBridge.exposeInMainWorld('searchBox', {
-  query: (text) => ipcRenderer.invoke('search-query', text),
+  query: (text, seq) => ipcRenderer.invoke('search-query', text, seq),
+  tools: (op, item, value) => ipcRenderer.invoke('search-tools', op, item, value),
   execute: (item) => ipcRenderer.send('search-execute', item),
   hide: () => ipcRenderer.send('search-hide'),
+  onIcons: (cb) => ipcRenderer.on('search-icons', (_e, payload) => cb(payload)),
   onVisible: (cb) => ipcRenderer.on('search-visible', (_e, v) => cb(v)),
   onBackdrop: (cb) => ipcRenderer.on('search-backdrop', (_e, light) => cb(light)),
   onBackdropImage: (cb) => ipcRenderer.on('search-backdrop-image', (_e, url) => cb(url)),
@@ -112,9 +129,9 @@ contextBridge.exposeInMainWorld('controlCenter', {
   getData: () => ipcRenderer.invoke('control-get-data'),
   listWifi: () => ipcRenderer.invoke('control-list-wifi'),
   listBluetooth: () => ipcRenderer.invoke('control-list-bluetooth'),
+  audio: (request) => ipcRenderer.invoke('control-audio', request),
   connectWifi: (ssid) => ipcRenderer.invoke('control-connect-wifi', ssid),
   disconnectWifi: () => ipcRenderer.invoke('control-disconnect-wifi'),
-  disconnectBluetooth: (name) => ipcRenderer.invoke('control-disconnect-bt', name),
   action: (name, value) => ipcRenderer.send('control-action', { name, value }),
   hide: () => ipcRenderer.send('control-hide'),
   onData: (cb) => ipcRenderer.on('control-data', (_e, d) => cb(d)),
@@ -125,9 +142,12 @@ contextBridge.exposeInMainWorld('controlCenter', {
 });
 
 contextBridge.exposeInMainWorld('wxIsland', {
-  click: (appId) => ipcRenderer.send('wx-island-click', appId),
-  hide: () => ipcRenderer.send('wx-island-hide'),
+  click: (token) => ipcRenderer.send('wx-island-click', token),
+  hide: (token) => ipcRenderer.send('wx-island-hide', token),
+  dismiss: (token) => ipcRenderer.send('wx-island-dismiss', token),
+  hover: (token, hovered) => ipcRenderer.send('wx-island-hover', { token, hovered }),
   onShow: (cb) => ipcRenderer.on('wx-island-show', (_e, payload) => cb(payload)),
+  onIcon: (cb) => ipcRenderer.on('wx-island-icon', (_e, payload) => cb(payload)),
   onBackdrop: (cb) => ipcRenderer.on('wx-island-backdrop', (_e, light) => cb(light)),
   onAppearance: (cb) => ipcRenderer.on('appearance', (_e, a) => cb(a)),
 });

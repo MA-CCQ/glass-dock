@@ -48,17 +48,33 @@
         </div>
 
         <div class="proc-head">
-          <span class="proc-title">占用排行</span>
+          <div class="sort-pills" aria-label="采样时长">
+            <button id="minute" type="button" class="sort-btn active">1 分钟</button>
+            <button id="fiveMinutes" type="button" class="sort-btn">5 分钟</button>
+          </div>
+          <span id="gpuStat" class="proc-title"></span>
+          <label class="proc-title"><input type="checkbox" id="sampleGpu"> GPU / 显存</label>
+        </div>
+        <div id="selfStat" class="proc-title"></div>
+        <div class="proc-head">
+          <button id="groupApps" type="button" class="sort-btn active" aria-pressed="true" title="合并同名进程">合并同名进程</button>
+          <button id="memoryType" class="sort-btn" type="button" title="切换内存指标">工作集 ⇄</button>
           <div class="sort-pills">
             <button id="sortMem" class="sort-btn active" type="button">按内存</button>
             <button id="sortCpu" class="sort-btn" type="button">按 CPU</button>
           </div>
         </div>
         <div id="procList" class="proc-list"></div>
+        <div id="perfNotice" class="proc-title" role="status"></div>
       </section>
 
       <section id="paneMedia" class="pane media-pane hidden" role="tabpanel">
         <img id="mediaAmbient" class="media-ambient hidden" alt="" aria-hidden="true" />
+        <div class="media-source-row">
+          <select id="mediaSessions" aria-label="媒体来源"><option value="">自动跟随</option></select>
+          <button id="loadLyrics" class="hdr-btn" type="button" title="载入 LRC 歌词">载入歌词</button>
+        </div>
+        <div id="mediaFeedback" class="media-feedback" role="status" aria-live="polite"></div>
         <div class="media-hero">
           <div class="cover-wrap">
             <img id="mediaCover" class="cover-img hidden" alt="" />
@@ -67,10 +83,10 @@
           <div class="media-meta">
             <div class="media-badges">
               <span id="mediaSource" class="source-pill hidden"></span>
-              <span id="mediaStatePill" class="state-pill hidden"><span class="state-dot"></span><span id="mediaStateText">正在播放</span></span>
+              <span id="mediaStatePill" class="state-pill hidden"><span class="state-dot"></span><span id="mediaStateText">播放中</span></span>
             </div>
-            <div id="mediaSong" class="song-title">暂无正在播放的媒体</div>
-            <div id="mediaArtist" class="song-artist">开始播放后将自动同步</div>
+            <div id="mediaSong" class="song-title">未在播放</div>
+            <div id="mediaArtist" class="song-artist"></div>
             <div id="mediaAlbum" class="song-album hidden"></div>
           </div>
         </div>
@@ -78,12 +94,14 @@
         <div id="lyricBox" class="lyric-box hidden" aria-live="polite">
           <div id="lyricCur" class="lyric-cur"></div>
           <div id="lyricNext" class="lyric-next"></div>
+          <div id="lyricLines" class="lyric-lines" aria-label="同步歌词"></div>
         </div>
 
         <div class="media-footer">
           <div class="timeline">
             <div class="tl-bar">
               <span id="tlFill"></span>
+              <output id="seekTooltip" class="seek-tooltip hidden" aria-hidden="true"></output>
               <input id="tlSeek" class="tl-seek" type="range" min="0" max="100" step="1" value="0" aria-label="拖动播放进度" />
             </div>
             <div class="tl-times">

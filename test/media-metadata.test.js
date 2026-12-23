@@ -8,8 +8,60 @@ const path = require('path');
 const {
   parsePlayerTitle,
   upgradeCoverUrl,
+  readCoverDataUrl,
   lookupNeteaseTrackLocal,
 } = require('../lib/media-metadata');
+
+function coverResponse(chunks, headers = {}, status = 200) {
+  const state = { reads: 0, cancelled: false };
+  const body = new ReadableStream({
+    pull(controller) {
+      state.reads += 1;
+      if (chunks.length) controller.enqueue(Uint8Array.from(chunks.shift()));
+      else controller.close();
+    },
+    cancel() { state.cancelled = true; },
+  }, { highWaterMark: 0 });
+  return { response: new Response(body, { status, headers }), state };
+}
+
+test('cover reader accepts exact-size chunked images and normalizes the image MIME type', async () => {
+  const { response, state } = coverResponse([[1, 2], [3, 4]], { 'content-type': 'IMAGE/JPG; charset=binary' });
+  assert.equal(await readCoverDataUrl(response, { maxBytes: 4 }), 'data:image/jpeg;base64,AQIDBA==');
+  assert.equal(state.cancelled, false);
+  assert.equal(response.body.locked, false);
+  assert.equal(await readCoverDataUrl(new Response(Uint8Array.of(9)), { maxBytes: 1 }), 'data:image/jpeg;base64,CQ==');
+});
+
+test('cover reader rejects declared oversized, failed and non-image responses before reading', async () => {
+  for (const [headers, status] of [
+    [{ 'content-length': '5', 'content-type': 'image/png' }, 200],
+    [{ 'content-type': 'text/html' }, 200],
+    [{ 'content-type': 'image/png' }, 404],
+  ]) {
+    const { response, state } = coverResponse([[1]], headers, status);
+    await assert.rejects(readCoverDataUrl(response, { maxBytes: 4 }), /invalid cover response/);
+    assert.equal(state.reads, 0);
+    assert.equal(state.cancelled, true);
+  }
+});
+
+test('cover reader enforces actual size with missing or false lengths and cancels remaining data', async () => {
+  for (const headers of [{}, { 'content-length': '1' }]) {
+    const { response, state } = coverResponse([[1, 2], [3, 4, 5], [6]], headers);
+    await assert.rejects(readCoverDataUrl(response, { maxBytes: 4 }), /invalid cover size/);
+    assert.equal(state.reads, 2);
+    assert.equal(state.cancelled, true);
+    assert.equal(response.body.locked, false);
+  }
+});
+
+test('cover reader rejects empty data and releases the reader after stream failures', async () => {
+  await assert.rejects(readCoverDataUrl(new Response(new Uint8Array())), /empty cover/);
+  const response = new Response(new ReadableStream({ pull() { throw new Error('connection interrupted'); } }, { highWaterMark: 0 }));
+  await assert.rejects(readCoverDataUrl(response), /connection interrupted/);
+  assert.equal(response.body.locked, false);
+});
 
 test('parsePlayerTitle splits song and artist cleanly including hyphenated titles', () => {
   assert.deepEqual(parsePlayerTitle('彩色的黑 (Live) - 吉克隽逸'), {

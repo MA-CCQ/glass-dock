@@ -10,7 +10,7 @@
 
 ## 下载与版本
 
-**当前源码版本：`v1.7.1`**正式安装包在 [GitHub Releases](https://github.com/MA-CCQ/glass-dock/releases/latest) 发布）· [最新正式版](https://github.com/MA-CCQ/glass-dock/releases/latest) · [历史版本](https://github.com/MA-CCQ/glass-dock/releases) · [更新日志](CHANGELOG.md)
+**当前源码版本：`v1.7.2`**（正式安装包在 [GitHub Releases](https://github.com/MA-CCQ/glass-dock/releases/latest) 发布）· [最新正式版](https://github.com/MA-CCQ/glass-dock/releases/latest) · [历史版本](https://github.com/MA-CCQ/glass-dock/releases) · [更新日志](CHANGELOG.md)
 
 日常使用推荐安装版（`-x64-setup.exe`），免安装试用选择便携版（`-portable.exe`），两种版本共用配置。当前程序未签名，请核对下载来源，并在 PowerShell 中运行 `Get-FileHash 文件路径 -Algorithm SHA256` 与对应版本的 `SHA256SUMS.txt` 比对。
 

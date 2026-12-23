@@ -47,17 +47,26 @@ function fixture(saved = {}) {
     getDesktopState: () => ({ onDesktop: state.desktop }), getWorkAreaInfo: () => ({ scrH: 1080 }),
     setTopAppBar: (_, px) => { state.reserve = px; }, removeTopAppBar: () => { state.reserve = 0; },
     getCpuMemUsage() {}, getInputMethod() {}, getMusicPlayerTitle() {}, getBatteryStatus() {},
-    isNativeTaskbarHidden: () => true, isForegroundOverlappingBottom: () => false,
-    ensureWindowAboveDesktop() {}, sendWindowToBottom() {}, listRunningWindows: () => [], getForegroundApp: () => null,
+    isNativeTaskbarHidden: () => true, isForegroundOverlappingBottom: () => state.overlap,
+    isMouseButtonDown: () => !!state.button,
+    ensureWindowAboveDesktop() {}, sendWindowToBottom() {}, listRunningWindows: () => [], getForegroundApp: () => state.foreground || null,
+    closeWindow(id) { (state.closed = state.closed || []).push(id); return true; },
   };
   const modules = {
-    electron: { app, Menu, screen, ipcMain, globalShortcut, utilityProcess, nativeTheme: { prefersReducedTransparency: true } }, path, './lib/win32-shell': win32,
+    electron: { app, Menu, screen, ipcMain, globalShortcut, utilityProcess, dialog: { async showMessageBox(_parent, options) { state.confirmation=options; return {response:state.confirmResult === undefined ? 1 : state.confirmResult}; } }, nativeTheme: { prefersReducedTransparency: true } }, path, './lib/win32-shell': win32,
+    './lib/process-termination': {
+      ...require('../lib/process-termination'),
+      createProcessTerminator(options) { return require('../lib/process-termination').createProcessTerminator({...options,selfPid:999,inspect:async (target)=>({...target,ok:true,started:'638900000000000000',path:target.path || 'D:/Apps/example.exe'}),terminate:async(target)=>{state.terminated=target;if(state.live)state.live.delete(target.pid);return {ok:true};}}); },
+    },
     './lib/updates': require('../lib/updates'), './lib/icons': require('../lib/icons'),
     './lib/window-picker': require('../lib/window-picker'),
     './lib/shell-targets': require('../lib/shell-targets'),
     './lib/display-manager': require('../lib/display-manager'),
     './lib/dock-reorder': require('../lib/dock-reorder'),
-    './lib/system-details': require('../lib/system-details'),
+    './lib/system-details': { ...require('../lib/system-details'), fetchSystemDetailsAsync: opts => {
+      state.sampling = opts;
+      return new Promise(resolve => { state.completeSample = resolve; });
+    } },
     './lib/media-metadata': require('../lib/media-metadata'),
     './lib/control-center': require('../lib/control-center'),
     './lib/clipboard-history': require('../lib/clipboard-history'),
@@ -81,6 +90,7 @@ function fixture(saved = {}) {
       return proc;
     } },
   };
+  modules.electron.BrowserWindow = { getAllWindows: () => [top,panel] };
   const top = { isDestroyed: () => false, getBounds: () => bounds, isVisible: () => state.shown,
     hide() { state.shown = false; }, showInactive() { state.shown = true; }, isMinimized: () => false,
     setIgnoreMouseEvents(ignore) { state.ignore = ignore; }, setAlwaysOnTop(on) { state.onTop = on; },
@@ -98,7 +108,11 @@ function fixture(saved = {}) {
     } } };
   const panel = { isVisible: () => state.dock, setBounds() {}, webContents: { send() {} }, setAlwaysOnTop() {},
     showInactive() { state.dock = true; }, show() { state.dock = true; }, hide() { state.dock = false; }, isDestroyed: () => false, getBounds: () => bounds, isMinimized: () => false, getNativeWindowHandle() {} };
-  const context = vm.createContext({ require: id => modules[id], __dirname: root, console: { warn() {} },
+  const context = vm.createContext({ require: id => {
+    if (Object.prototype.hasOwnProperty.call(modules, id)) return modules[id];
+    if (/^\.\/lib\/[a-z0-9-]+$/.test(id)) return require(path.join(root, id));
+    throw new Error(`Unmocked module: ${id}`);
+  }, __dirname: root, AbortController, Buffer, console: { warn() {} },
     process: { env: {}, argv: [], on() {} }, setTimeout: (fn, ms) => { timers.push({ fn, ms }); },
     clearInterval(id) { if (id === 150) state.checkExits = null; },
     setInterval(fn, ms) { if (ms === 150) state.checkExits = fn; return ms; },
@@ -141,6 +155,70 @@ function fixture(saved = {}) {
   state.pollShell = context.pollShellState;
   return state;
 }
+
+test('a late exit from a timed-out screenshot worker does not cancel the next window preview', async () => {
+  const s = fixture();
+  const earlier = s.run('captureWindowBitmapIsolated("10")');
+  const old = s.worker;
+  s.tick(1500);
+  assert.equal(await earlier, null);
+  assert.equal(old.killed, true);
+  const next = s.run('captureWindowBitmapIsolated("11")');
+  const fresh = s.worker;
+  assert.notEqual(fresh, old);
+  old.emit('exit', 1);
+  const pixels = Buffer.from([2, 5, 6, 255]);
+  fresh.emit('message', { reqId: fresh.message.reqId, ok: true, buffer: pixels, width: 1, height: 1 });
+  assert.deepEqual((await next)?.buffer, pixels);
+  s.tick(12000);
+  assert.equal(fresh.killed, true);
+});
+
+test('Alt+Q reveal stays visible under an overlapping window until pointer enters and leaves', () => {
+  const s = fixture();
+  s.overlap = true;
+  s.pointer = { x: 960, y: -200 };
+  s.run('hidePanel(); suppressUntil = 0');
+  s.poll();
+  assert.equal(s.dock, false);
+  s.key(dock);
+  assert.equal(s.dock, true);
+  s.poll();
+  s.run('leaveStart = Date.now() - 1000');
+  s.poll();
+  assert.equal(s.dock, true);
+  s.pointer = { x: 960, y: 1050 }; // 鼠标移入后再移开，恢复自动收起
+  s.poll();
+  s.pointer = { x: 960, y: -200 };
+  s.poll();
+  s.run('leaveStart = Date.now() - 1000');
+  s.poll();
+  assert.equal(s.dock, false);
+});
+
+test('smart dock waits out brief overlap changes and defers auto-show while a mouse button is held', () => {
+  const s = fixture();
+  s.run('hidePanel(); suppressUntil = 0');
+  s.overlap = true;
+  s.poll();
+  assert.equal(s.dock, false);
+  s.overlap = null; // 点击托盘/控制中心/菜单/开始菜单：保持上次遮挡状态不弹出
+  s.poll();
+  assert.equal(s.dock, false);
+  s.run('overlapClearAt = Date.now() - 1000');
+  s.poll();
+  assert.equal(s.dock, false);
+  s.overlap = false; // 真正切到未遮挡窗口：防抖期内仍不弹出
+  s.poll();
+  assert.equal(s.dock, false);
+  s.run('overlapClearAt = Date.now() - 1000');
+  s.button = true; // 拖动/调整窗口中：延后到松手
+  s.poll();
+  assert.equal(s.dock, false);
+  s.button = false;
+  s.poll();
+  assert.equal(s.dock, true);
+});
 
 test('manual hide survives desktop, edge, shell polls and restart, then restores previous settings', async () => {
   const s = fixture({ reserveTopWorkArea: true, dockAlwaysVisible: false });
@@ -207,7 +285,9 @@ test('four actions on both bars, settings restrict inputs and preserve preferenc
   const s = fixture();
   for (const fromTop of [false, true]) {
     s.open(fromTop);
-    assert.deepEqual(menuLabels(s.menu), ['打开后台托盘', '专注模式', '设置…', '退出 DewDock']);
+    const labels = menuLabels(s.menu);
+    assert.deepEqual(labels.slice(-4), ['打开后台托盘', '专注模式', '设置…', '退出 DewDock']);
+    assert.ok(labels.includes('Dock 最近使用'));
     s.close();
   }
   s.change('topbarLayer', 'desktop');
@@ -227,7 +307,7 @@ test('icon menus show only relevant commands and group long window lists', () =>
   const pins = ['one', 'two'].map(name => ({ name, path: name + '.exe', fileName: name + '.exe' }));
   const s = fixture({ pins, includePublicDesktop: false });
   const pin = s.forItem({ type: 'pin', index: 0 });
-  assert.deepEqual(menuLabels(pin), ['打开', '打开所在位置', '移动位置', '取消固定']);
+  assert.deepEqual(menuLabels(pin), ['打开', '自定义名称…', '选择图标…', '恢复原名称和图标', '设置分组…', '打开所在位置', '移动位置', '取消固定']);
   const move = pin.find(item => item.label === '移动位置').submenu;
   assert.equal(move[0].enabled, false);
   assert.equal(move[1].enabled, true);
@@ -409,19 +489,47 @@ test('unmatched, Shift, and ignored tray clicks fall back, stale events do not',
   }
 });
 
-test('force quit removes the item immediately, but a cancelled exit keeps it', () => {
+test('force quit confirms one verified PID and cancellation keeps the item', async () => {
   for (const cancelled of [true, false]) {
     const s = fixture();
-    s.tray('simple', { simple: true });
-    s.live = new Set([4]);
-    s.menu.at(-1).click();
+    s.run('trayWin = tray; trayVisible = true; trayItems = [{base:"example",pid:730,pids:[730],name:"Example"}]; buildTrayContextMenu(trayItems[0],{x:3,y:4})');
+    s.live = new Set([730]);
+    s.confirmResult = cancelled ? 1 : 0;
+    assert.equal(s.menu.at(-1).label, '退出「Example」');
+    assert.equal(s.menu.at(-1).enabled,true);
+    const pending = s.menu.at(-1).click();
     assert.deepEqual(s.frames, []);
-    if (cancelled) s.exitDone(new Error('denied'));
-    else s.live.clear();
-    s.exitDone(null);
+    await pending;
     assert.deepEqual(s.frames, cancelled ? [] : [[]]);
     assert.equal(s.run('trayItems.length'), cancelled ? 1 : 0);
+    assert.equal(s.confirmation.defaultId,1);
+    assert.doesNotMatch(`${s.confirmation.title}\n${s.confirmation.message}\n${s.confirmation.detail}`, /PID|路径|WindowsApps/i);
+    assert.equal(s.terminated && s.terminated.pid,cancelled ? undefined : 730);
     assert.equal(s.scan, undefined);
+  }
+});
+
+test('tray quit tries closing visible windows first and falls back to friendly confirm only if still running', async () => {
+  for (const exitsGracefully of [true, false]) {
+    const s = fixture();
+    s.live = new Set([730]);
+    s.confirmResult = 1;
+    s.run('trayWin = tray; trayVisible = true; runningWindows = [{id:"w1",pid:730,exePath:"D:\\\\Apps\\\\Example.exe"}]; trayItems = [{base:"example",pid:730,pids:[730],name:"Example"}]; buildTrayContextMenu(trayItems[0],{x:3,y:4})');
+    const pending = s.menu.at(-1).click();
+    assert.deepEqual(s.closed, ['w1']);
+    if (exitsGracefully) s.live.delete(730);
+    s.tick(1000);
+    await pending;
+    if (exitsGracefully) {
+      assert.equal(s.confirmation, undefined);
+      assert.equal(s.terminated, undefined);
+      assert.equal(s.run('trayItems.length'), 0);
+    } else {
+      assert.match(s.confirmation.message, /未能自动退出/);
+      assert.doesNotMatch(`${s.confirmation.title}\n${s.confirmation.message}\n${s.confirmation.detail}`, /PID|路径/i);
+      assert.equal(s.confirmation.defaultId, 1);
+      assert.equal(s.terminated, undefined);
+    }
   }
 });
 
@@ -475,6 +583,45 @@ test('tray protocols distinguish Qt v4 coordinates and legacy icon IDs', () => {
   assert.equal(callback({ uid: null }, 'Electron_NotifyIconHostWindow', p), null);
 });
 
+
+test('a foreground game hides bars and releases reserved space; ordinary work restores the original layout', async () => {
+  const s = fixture({reserveTopWorkArea:true, dockAlwaysVisible:true});
+  s.change('scenes', {base:'normal',rules:[{exe:'demo.exe',scene:'game'}]});
+  s.foreground = {name:'Demo'};
+  await s.pollShell();
+  s.poll();
+  assert.deepEqual([s.dock,s.shown,s.reserve],[false,false,0]);
+  s.foreground = {name:'work'};
+  await s.pollShell();
+  s.poll();
+  assert.deepEqual([s.dock,s.shown,s.reserve],[true,true,46]);
+  assert.equal(s.saved.dockAlwaysVisible,true);
+});
+
+test('timed focus returns once on wake and the stale timer cannot exit a later manual focus', () => {
+  const s=fixture();
+  s.change('timedFocus', 25);
+  assert.deepEqual([s.dock,s.shown],[false,false]);
+  s.run('focusDeadline=Date.now()-1');
+  s.poll();
+  assert.deepEqual([s.dock,s.shown],[true,true]);
+  s.key(both);
+  s.tick(25*60000);
+  assert.deepEqual([s.dock,s.shown],[false,false]);
+});
+
+test('switching to media cancels process sampling and rejects late results', async () => {
+  const s = fixture();
+  s.run("sysinfoVisible=true;sysinfoTab='perf';startSysinfoSampling()");
+  assert.equal(s.sampling.gpu,false);
+  s.run("toggleSysinfoPopup('media')");
+  assert.equal(s.sampling.signal.aborted,true);
+  s.completeSample({processes:[{pid:50}]});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(s.run('sysinfoDetails'),null);
+  assert.equal(s.run('sysinfoPollTimer'),null);
+  assert.equal(s.run('getSysinfoPayload().details'),null);
+});
 
 test('focus peek requires continuous dwell and never reveals the bar over fullscreen', () => {
   const s = fixture({ focusPeek: true });

@@ -4,16 +4,15 @@ const countTextEl = document.getElementById('countText');
 const backdropImgEl = document.getElementById('backdropImg');
 
 function render(items = []) {
-  countTextEl.textContent = items.length ? `${items.length} 个运行中` : '';
+  countTextEl.textContent = items.length ? `${items.length} 个` : '';
   if (!items.length) {
-    gridEl.innerHTML = '<div class="empty">暂无后台托盘程序</div>';
+    gridEl.innerHTML = '<div class="empty">无后台程序</div>';
     return;
   }
   const nodes = items.map((it) => {
     const btn = document.createElement('button');
     btn.className = 'item';
     btn.title = it.tip && it.tip !== it.name ? `${it.name}\n${it.tip}` : it.name;
-    btn.title += '\n右键优先打开应用菜单，Shift + 右键打开简版菜单';
     btn.setAttribute('aria-label', it.name);
 
     const iconWrap = document.createElement('div');

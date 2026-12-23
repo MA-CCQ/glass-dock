@@ -97,7 +97,7 @@ function render(data) {
 
     const title = document.createElement('span');
     title.className = 'win-title';
-    title.textContent = w.displayTitle || w.title || '窗口';
+    title.textContent = w.closing ? '正在关闭…' : (w.displayTitle || w.title || '窗口');
 
     if (isCards) {
       const head = document.createElement('div');
@@ -146,6 +146,7 @@ function render(data) {
     closeBtn.className = 'win-close';
     closeBtn.setAttribute('aria-label', `关闭窗口：${w.displayTitle || w.title}`);
     closeBtn.title = '关闭此窗口';
+    closeBtn.disabled = Boolean(w.closing);
     closeBtn.innerHTML = CLOSE_SVG;
     closeBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -199,6 +200,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 if (window.winPicker) {
+  if (window.winPicker.onClosePending) window.winPicker.onClosePending(() => { countTextEl.textContent = '等待窗口确认，请点击窗口处理'; countTextEl.setAttribute('role', 'status'); });
   window.winPicker.onData(render);
   if (window.winPicker.onThumbs) window.winPicker.onThumbs(applyThumbs);
   window.winPicker.onVisible((v) => cardEl.classList.toggle('in', Boolean(v)));

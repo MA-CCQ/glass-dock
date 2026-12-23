@@ -4,13 +4,35 @@ const island = document.getElementById('island');
 const titleEl = document.getElementById('wxTitle');
 const bodyEl = document.getElementById('wxBody');
 const countEl = document.getElementById('wxCount');
+const icoBox = document.getElementById('wxIcoBox');
+const icoImg = document.getElementById('wxIcoImg');
 const icoWechat = document.getElementById('wxIcoWechat');
 const icoChat = document.getElementById('wxIcoChat');
+
+function applyAppIcon(appId, iconUrl) {
+  const validImg = typeof iconUrl === 'string' && /^data:image\//i.test(iconUrl);
+  if (validImg && icoImg) {
+    if (icoImg.src !== iconUrl) icoImg.src = iconUrl;
+    icoImg.hidden = false;
+    if (icoBox) icoBox.classList.add('has-img');
+    if (icoWechat) icoWechat.hidden = true;
+    if (icoChat) icoChat.hidden = true;
+    return;
+  }
+  if (icoImg) {
+    icoImg.hidden = true;
+    icoImg.removeAttribute('src');
+  }
+  if (icoBox) icoBox.classList.remove('has-img');
+  if (icoWechat) icoWechat.hidden = appId !== 'wechat';
+  if (icoChat) icoChat.hidden = appId === 'wechat';
+}
 
 let hideTimer = null;
 let finishTimer = null;
 let hovered = false;
 let currentAppId = 'wechat';
+let currentToken = 0;
 
 function hideIslandAnimated() {
   island.classList.remove('show', 'pulse');
@@ -19,7 +41,7 @@ function hideIslandAnimated() {
   finishTimer = setTimeout(() => {
     if (!island.classList.contains('show') && window.wxIsland) {
       island.classList.remove('leaving');
-      window.wxIsland.hide();
+      window.wxIsland.hide(currentToken);
     }
   }, 320);
 }
@@ -43,10 +65,12 @@ if (window.wxIsland) {
     const title = String(payload.title || '').trim() || appName;
     const body = String(payload.body || '').trim() || '收到新消息';
     currentAppId = appId;
+    currentToken = payload.token;
+    hovered = island.matches(':hover');
+    window.wxIsland.hover(currentToken, hovered);
     island.style.setProperty('--island-accent', color);
     island.setAttribute('aria-label', `打开${appName}查看新消息`);
-    if (icoWechat) icoWechat.hidden = appId !== 'wechat';
-    if (icoChat) icoChat.hidden = appId === 'wechat';
+    applyAppIcon(appId, payload.icon);
     titleEl.textContent = title;
     bodyEl.textContent = body;
     if (count > 0) {
@@ -70,6 +94,14 @@ if (window.wxIsland) {
     scheduleHide(Number(payload.durationMs) || 2800);
   });
 
+  if (window.wxIsland.onIcon) {
+    window.wxIsland.onIcon((data = {}) => {
+      if (data.appId === currentAppId && data.icon) {
+        applyAppIcon(currentAppId, data.icon);
+      }
+    });
+  }
+
   window.wxIsland.onBackdrop((light) => {
     document.body.classList.toggle('light', Boolean(light));
   });
@@ -81,11 +113,13 @@ if (window.wxIsland) {
 
 island.addEventListener('mouseenter', () => {
   hovered = true;
+  window.wxIsland.hover(currentToken, true);
   if (hideTimer) clearTimeout(hideTimer);
 });
 
 island.addEventListener('mouseleave', () => {
   hovered = false;
+  window.wxIsland.hover(currentToken, false);
   if (island.classList.contains('show')) scheduleHide(1600);
 });
 
@@ -93,5 +127,12 @@ island.addEventListener('click', () => {
   if (hideTimer) clearTimeout(hideTimer);
   if (finishTimer) clearTimeout(finishTimer);
   island.classList.remove('show');
-  if (window.wxIsland) window.wxIsland.click(currentAppId);
+  if (window.wxIsland) window.wxIsland.click(currentToken);
+});
+island.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  clearTimeout(hideTimer);
+  clearTimeout(finishTimer);
+  island.classList.remove('show');
+  window.wxIsland.dismiss(currentToken);
 });

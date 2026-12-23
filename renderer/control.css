@@ -125,6 +125,12 @@ body[data-glass] .card:not(.has-backdrop) { background: var(--gd-glass-scrim); }
   display: flex; flex-direction: column;
   gap: 10px;
 }
+#mainView { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--module-hair) transparent; padding: 1px 2px 3px; }
+#mainView > * { flex-shrink: 0; }
+#mainView::-webkit-scrollbar { width: 4px; }
+#mainView::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--module-hair); }
+.mac-track:has(input:focus-visible) { outline: 2px solid var(--gd-active-accent, #0a84ff); outline-offset: 3px; }
+.mac-track:has(input:disabled) { opacity: .45; }
 
 /* 通用单层立体玻璃模块 */
 .module {
@@ -242,6 +248,8 @@ body[data-glass] .card:not(.has-backdrop) { background: var(--gd-glass-scrim); }
   display: flex; align-items: center; justify-content: space-between;
   font-size: 11.5px; font-weight: 600; color: var(--fg);
 }
+.mod-head > span:first-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding-right: 6px; }
+.mod-pct { flex-shrink: 0; }
 .mod-pct {
   font-size: 11px; font-weight: 500;
   color: var(--fg-dim);
@@ -306,7 +314,8 @@ body[data-glass] .card:not(.has-backdrop) { background: var(--gd-glass-scrim); }
 
 /* 极简底栏 */
 .footer {
-  margin-top: auto;
+  margin-top: 0;
+  flex-wrap: wrap; gap: 4px;
   display: flex; align-items: center; justify-content: space-between;
   padding: 2px 4px 0;
 }
@@ -335,10 +344,19 @@ body[data-glass] .card:not(.has-backdrop) { background: var(--gd-glass-scrim); }
 
 /* 子视图：Wi-Fi / 蓝牙列表 */
 .sub-view { gap: 8px; }
+.audio-heading { font-size: 11px; opacity: .7; margin: 10px 3px 6px; }
+.audio-output { display: block; width: 100%; color: inherit; background: rgba(140,150,170,.1); border: 1px solid rgba(150,160,180,.15); border-radius: 10px; padding: 10px 12px; margin-bottom: 5px; text-align: left; font: inherit; font-size: 12px; cursor: pointer; }
+.audio-output[aria-pressed="true"] { background: rgba(50,145,225,.22); border-color: rgba(80,160,230,.4); }
+.audio-output:disabled { opacity: .6; cursor: progress; }
+.audio-session { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; padding: 9px 10px; font-size: 12px; }
+.audio-session > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audio-value { opacity: .7; font-size: 11px; }
+.audio-session input { grid-column: 1 / -1; width: 100%; accent-color: var(--gd-active-accent, #0a84ff); }
 .sub-head {
   display: flex; align-items: center; gap: 6px;
   padding: 0 2px 6px;
   border-bottom: 0.5px solid var(--module-hair);
+  flex-shrink: 0;
 }
 .sub-title { flex: 1; font-size: 13.5px; font-weight: 600; }
 .foot-ico.spinning svg { animation: ccSpin 0.8s linear infinite; }
@@ -417,6 +435,11 @@ body[data-glass] .card:not(.has-backdrop) { background: var(--gd-glass-scrim); }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .net-sub { font-size: 10.5px; color: var(--fg-dim); }
+.device-section { font-size: 10.5px; font-weight: 600; color: var(--fg-dim); padding: 7px 10px 2px; }
+.device-name-button { border: 0; background: transparent; color: inherit; padding: 0; text-align: left; font: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+.device-name-button:hover { text-decoration: underline; }
+.net-badge.battery-low { color: #e99c24; font-weight: 650; }
+.net-action:disabled { opacity: 0.5; cursor: wait; }
 .net-action:hover { background: var(--module-hover-top); }
 .net-badge {
   flex: 0 0 auto;
@@ -438,6 +461,7 @@ body[data-glass] .card:not(.has-backdrop) { background: var(--gd-glass-scrim); }
   display: flex; justify-content: flex-end;
   padding-top: 4px;
   border-top: 0.5px solid var(--module-hair);
+  flex-shrink: 0;
 }
 .sub-more-btn {
   border: 0; border-radius: 8px;

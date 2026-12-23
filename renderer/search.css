@@ -129,6 +129,16 @@ body {
   padding: 7px 16px; border-top: 1px solid var(--border);
   font-size: 11px; color: var(--fg-dim);
 }
+.footer button, .item-tools button { border:1px solid var(--border); border-radius:7px; padding:3px 7px; color:var(--fg); background:var(--row-hover); font:inherit; cursor:pointer; }
+.footer { gap:9px; }
+.item-tools { margin:0 12px 6px; padding:9px; border:1px solid var(--border); border-radius:10px; max-height:180px; overflow:auto; flex:0 1 auto; }
+.item-tools[hidden] { display:none; }
+.item-tools .tool-actions { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.item-tools input { min-width:80px; width:140px; background:transparent; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:4px; }
+.item-tools pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px; max-height:90px; overflow:auto; user-select:text; }
+.item-tools p, .search-status { font-size:11px; color:var(--fg-dim); overflow-wrap:anywhere; }
+.search-status:empty { display:none; }
+.search-status { margin:0 16px 5px; }
 
 /* === v1.6.0 统一 Design Tokens === */
 .backdrop-img {

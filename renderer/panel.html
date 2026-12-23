@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="panel.css" />
 </head>
 <body>
@@ -62,6 +63,7 @@
 
         <div class="divider" role="separator" aria-orientation="vertical"></div>
 
+        <section id="recentGroup" class="group hidden" role="region" aria-label="最近使用"><div class="row" id="recent"></div></section>
         <section class="group" role="region" aria-label="桌面实时同步">
           <div class="row" id="desk"></div>
         </section>
@@ -86,6 +88,8 @@
     <div id="dragHint" class="drag-hint" aria-hidden="true"></div>
     <div id="dockLive" class="sr-only" aria-live="polite" aria-atomic="true"></div>
   </div>
+  <dialog id="dockEditor" class="dock-editor"><form method="dialog"><label id="dockEditorLabel" for="dockEditorInput">显示名称</label><input id="dockEditorInput" maxlength="60" autocomplete="off"><div><button value="cancel">取消</button><button value="save">保存</button></div></form></dialog>
+  <script src="theme-apply.js"></script>
   <script src="panel.js"></script>
 </body>
 </html>

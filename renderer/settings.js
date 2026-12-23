@@ -233,6 +233,7 @@ function renderNotifyApps(data) {
 function render(data) {
   if (!data) return;
   lastState = data;
+  if (data.scenes) renderScenes(data);
 
   // 多显示器下拉选项
   const dispSel = byId('selectedDisplayId');
@@ -281,6 +282,36 @@ function render(data) {
   }
 
   // 控制中心磁贴显隐与排序编辑器
+  const modulesEditor = byId('topbarModulesEditor');
+  if (modulesEditor && Array.isArray(data.topbarModules)) {
+    const labels = { clock: '时间与日期', ime: '输入法', notifications: '未读提醒', battery: '电池', media: '媒体信息', playback: '播放控制', cpu: 'CPU', memory: '内存', tray: '系统托盘', volume: '音量', network: '网络', search: '搜索', start: '开始菜单', dock: '底部 Dock', taskbar: '原生任务栏' };
+    let dragging = -1;
+    const move = (from, to) => {
+      if (from < 0 || to < 0 || from === to) return;
+      const next = data.topbarModules.map((item) => ({ ...item }));
+      next.splice(to, 0, next.splice(from, 1)[0]);
+      change('topbarModules', next);
+    };
+    modulesEditor.replaceChildren(...data.topbarModules.map((item, index) => {
+      const row = element('div', '', 'row');
+      row.draggable = true;
+      row.ondragstart = (event) => { dragging = index; event.dataTransfer.setData('text/plain', item.id); };
+      row.ondragover = (event) => { if (dragging >= 0) event.preventDefault(); };
+      row.ondrop = (event) => { event.preventDefault(); move(dragging, index); dragging = -1; };
+      row.ondragend = () => { dragging = -1; };
+      const buttons = element('div', '', 'row-btns');
+      const up = element('button', '↑');
+      up.type = 'button'; up.title = '上移'; up.disabled = index === 0; up.onclick = () => move(index, index - 1);
+      const down = element('button', '↓');
+      down.type = 'button'; down.title = '下移'; down.disabled = index === data.topbarModules.length - 1; down.onclick = () => move(index, index + 1);
+      const check = document.createElement('input');
+      check.type = 'checkbox'; check.checked = item.visible !== false; check.setAttribute('aria-label', `显示${labels[item.id] || item.id}`);
+      check.onchange = () => change('topbarModules', data.topbarModules.map((module, i) => i === index ? { ...module, visible: check.checked } : { ...module }));
+      buttons.append(up, down, check);
+      row.append(element('span', `⠿ ${labels[item.id] || item.id}`), buttons);
+      return row;
+    }));
+  }
   const tileEditor = byId('controlTilesEditor');
   if (tileEditor && Array.isArray(data.controlTiles)) {
     const labels = { wifi: 'Wi-Fi 开关与列表', bt: '蓝牙开关与设备', focus: '专注模式', taskbar: '原生任务栏切换' };
@@ -382,6 +413,44 @@ function render(data) {
     : '标红的快捷键可能被其他程序占用，点击对应按钮可直接重新录制。';
 }
 
+function renderScenes(data) {
+  const { scenes, sceneId, scenePresets } = data;
+  for (const id of ['sceneBase', 'sceneTarget']) {
+    const select = byId(id);
+    if (!select.options.length) {
+      for (const [key, entry] of Object.entries(scenePresets)) {
+        if (key !== 'game' || id !== 'sceneBase') select.add(new Option(entry.label, key));
+      }
+      if (id === 'sceneTarget') select.value = 'office';
+    }
+  }
+  byId('sceneBase').value = scenes.base;
+  byId('sceneActive').textContent = '正在使用 · ' + scenePresets[sceneId].label;
+  byId('sceneRules').replaceChildren(...scenes.rules.map(({exe,scene}) => {
+    const row = element('div','','row');
+    const remove = element('button','移除');
+    remove.onclick = () => change('scenes',{ ...scenes, rules: scenes.rules.filter(r=>r.exe!==exe) });
+    row.append(element('span',exe + '.exe · ' + scenePresets[scene].label),remove);
+    return row;
+  }));
+  for (const el of document.querySelectorAll('[data-minutes], #beginFocus')) el.disabled = !data.canFocus;
+}
+byId('sceneBase').onchange = e => change('scenes',{ ...lastState.scenes,base:e.target.value });
+byId('sceneForm').onsubmit = e => {
+  e.preventDefault();
+  const exe = byId('sceneApp').value.trim().toLowerCase().replace(/\.exe$/, '');
+  const scenes = lastState.scenes;
+  const rules = scenes.rules.filter(r => r.exe !== exe);
+  if (!exe || /[<>:"/\\|?*]/.test(exe)) { notice.textContent = '请填写程序名，例如 Code.exe'; return; }
+  if (rules.length >= 64) { notice.textContent = '最多可添加 64 条规则'; return; }
+  change('scenes',{ ...scenes,rules:[...rules,{ exe,scene:byId('sceneTarget').value }] });
+  byId('sceneApp').value = '';
+};
+for (const el of document.querySelectorAll('[data-minutes], #beginFocus')) el.onclick = () => {
+  const n = Number(el.dataset.minutes || byId('focusLength').value);
+  if (!Number.isInteger(n) || n < 1 || n > 720) { notice.textContent = '请填写 1 至 720 分钟'; return; }
+  change('timedFocus', n);
+};
 async function change(key, value) {
   notice.textContent = '';
   try {
